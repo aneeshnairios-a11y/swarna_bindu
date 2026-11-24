@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class PaymentGatewayWebView extends StatefulWidget {
-  const PaymentGatewayWebView({super.key});
+  const PaymentGatewayWebView({
+    super.key,
+    required this.paymentUrl,
+  });
 
-  static const String paymentUrl = 'https://paymentgateway.bindujewellery.com/';
+  final String paymentUrl;
   static const String callbackUrl =
       'https://paymentgateway.bindujewellery.com/handleJuspayResponse';
 
@@ -93,7 +96,7 @@ class _PaymentGatewayWebViewState extends State<PaymentGatewayWebView> {
           },
         ),
       )
-      ..loadRequest(Uri.parse(PaymentGatewayWebView.paymentUrl));
+      ..loadRequest(Uri.parse(widget.paymentUrl));
   }
 
   bool _isPaymentCallback(Uri uri) {

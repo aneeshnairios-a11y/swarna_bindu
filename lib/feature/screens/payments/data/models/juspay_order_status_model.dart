@@ -16,7 +16,11 @@ class JuspayOrderStatusModel {
     return JuspayOrderStatusModel(
       orderId: json['order_id']?.toString() ?? '',
       status: json['status']?.toString() ?? '',
-      amount: json['amount'] is num ? json['amount'] as num : 0,
+      amount: switch (json['amount']) {
+        num amount => amount,
+        String amount => num.tryParse(amount) ?? 0,
+        _ => 0,
+      },
     );
   }
 }

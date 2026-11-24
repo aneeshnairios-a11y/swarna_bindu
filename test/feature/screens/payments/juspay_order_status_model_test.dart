@@ -22,4 +22,14 @@ void main() {
 
     expect(order.isCharged, isFalse);
   });
+
+  test('parses an amount returned as a string', () {
+    final order = JuspayOrderStatusModel.fromJson({
+      'order_id': 'ordmwswbwc70h93',
+      'status': 'CHARGED',
+      'amount': '1.00',
+    });
+
+    expect(order.amount, 1);
+  });
 }

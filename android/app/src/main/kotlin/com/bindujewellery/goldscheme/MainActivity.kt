@@ -1,4 +1,4 @@
-package com.example.gold_scheme
+package com.bindujewellery.goldscheme
 
 import io.flutter.embedding.android.FlutterActivity
 

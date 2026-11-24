@@ -2,6 +2,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/juspay_payment_initiation_model.dart';
 import '../models/juspay_order_status_model.dart';
 
 class JuspayPaymentRepository {
@@ -11,6 +12,28 @@ class JuspayPaymentRepository {
 
   static const String _baseUrl =
       'https://paymentgateway.bindujewellery.com';
+
+  Future<JuspayPaymentInitiationModel> initiatePayment({
+    required String amount,
+    required String customerName,
+    required String customerPhone,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '$_baseUrl/initiateJuspayPayment',
+      data: {
+        'amount': amount,
+        'customerName': customerName,
+        'customerPhone': customerPhone,
+      },
+    );
+
+    final data = response.data;
+    if (data == null) {
+      throw const FormatException('Empty Juspay payment initiation response.');
+    }
+
+    return JuspayPaymentInitiationModel.fromJson(data);
+  }
 
   Future<JuspayOrderStatusModel> getOrderStatus(String orderId) async {
     final response = await _dio.get<Map<String, dynamic>>(

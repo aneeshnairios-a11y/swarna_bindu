@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:swarna_bindu/core/constants/image_string/image_strings.dart';
@@ -10,6 +11,7 @@ import 'package:swarna_bindu/feature/global_widgets/common_button.dart';
 import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_failure_screen.dart';
 import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_gateway_webview.dart';
 import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_success_screen.dart';
+import 'package:swarna_bindu/feature/screens/profile/presentation/viewmodels/profile_viewmodel.dart';
 import '../../data/models/payment_dues_model.dart';
 import '../viewmodels/payment_viewmodel.dart';
 
@@ -26,6 +28,8 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 }
 
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
+  bool _isStartingJuspayPayment = false;
+
   @override
   void initState() {
     super.initState();
@@ -34,42 +38,108 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
-  static const String _juspayOrderId = 'ordmwdxtoj877ez';
-
   Future<void> _startJuspayPayment() async {
+    if (_isStartingJuspayPayment) return;
+    _isStartingJuspayPayment = true;
+
+    try {
+      await _runJuspayPayment();
+    } finally {
+      _isStartingJuspayPayment = false;
+    }
+  }
+
+  Future<void> _runJuspayPayment() async {
     final juspayNotifier = ref.read(juspayPaymentProvider.notifier);
     juspayNotifier.reset();
 
+    final paymentState = ref.read(paymentProvider);
+    final amount = paymentState.selectedAmount;
+    if (amount <= 0) {
+      _showPaymentMessage('The payment amount must be greater than zero.');
+      return;
+    }
+
+    final customer = await _loadCustomerDetails();
+    if (!mounted || customer == null) return;
+
+    await juspayNotifier.initiatePayment(
+      amount: amount.toStringAsFixed(2),
+      customerName: customer.name,
+      customerPhone: customer.phone,
+    );
+
+    if (!mounted) return;
+
+    final initiation = ref.read(juspayPaymentProvider).initiation;
+    if (initiation == null) {
+      final errorMessage = ref.read(juspayPaymentProvider).errorMessage;
+      _showPaymentMessage(
+        errorMessage ?? 'Unable to start payment. Please try again.',
+      );
+      return;
+    }
+
     final callbackUri = await Navigator.of(context).push<Uri>(
       MaterialPageRoute(
-        builder: (_) => const PaymentGatewayWebView(),
+        builder: (_) => PaymentGatewayWebView(
+          paymentUrl: initiation.paymentUrl,
+        ),
       ),
     );
 
     if (!mounted || callbackUri == null) return;
 
-    final callbackOrderId =
-        callbackUri.queryParameters['order_id'] ??
-        callbackUri.queryParameters['orderId'];
-    final normalizedCallbackOrderId = callbackOrderId?.trim();
-    if (normalizedCallbackOrderId != null &&
-        normalizedCallbackOrderId.isNotEmpty &&
-        normalizedCallbackOrderId != _juspayOrderId) {
-      _showPaymentFailure(
-        orderId: _juspayOrderId,
-        message: 'The payment callback did not match this order.',
-      );
-      return;
-    }
-
-    final orderId = normalizedCallbackOrderId?.isNotEmpty == true
-        ? normalizedCallbackOrderId!
-        : _juspayOrderId;
-    await juspayNotifier.checkOrderStatus(orderId);
+    await juspayNotifier.checkOrderStatus(initiation.orderId);
 
     if (!mounted) return;
 
-    _showPaymentResult(ref.read(juspayPaymentProvider), orderId);
+    _showPaymentResult(
+      ref.read(juspayPaymentProvider),
+      initiation.orderId,
+    );
+  }
+
+  Future<({String name, String phone})?> _loadCustomerDetails() async {
+    var profileState = ref.read(profileProvider);
+    if (!profileState.hasData) {
+      await ref.read(profileProvider.notifier).load();
+      if (!mounted) return null;
+      profileState = ref.read(profileProvider);
+    }
+
+    final profile = profileState.data?.profile;
+    if (profile == null) {
+      _showPaymentMessage(
+        profileState.errorMessage ??
+            'Unable to load your profile details for payment.',
+      );
+      return null;
+    }
+
+    final digits = profile.mobileNumber.replaceAll(RegExp(r'\D'), '');
+    final phone = switch (digits.length) {
+      10 => digits,
+      12 when digits.startsWith('91') => digits.substring(2),
+      _ => null,
+    };
+    if (phone == null) {
+      _showPaymentMessage(
+        'Add a valid 10-digit mobile number to your profile before paying.',
+      );
+      return null;
+    }
+
+    return (
+      name: profile.personalInfo.fullName ?? 'Customer',
+      phone: phone,
+    );
+  }
+
+  void _showPaymentMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _showPaymentResult(JuspayPaymentState juspayState, String orderId) {
@@ -123,6 +193,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     // Keep the auto-disposed status provider alive while this route awaits
     // the payment WebView callback.
     ref.watch(juspayPaymentProvider);
+    ref.watch(profileProvider);
     final state = ref.watch(paymentProvider);
 
     if (state.isDuesLoading) {
@@ -339,12 +410,187 @@ class _SchemeStep extends ConsumerWidget {
           ),
           SizedBox(height: AppSpacing.sm),
           _DetailedSchemeCard(scheme: scheme, selected: true),
+          SizedBox(height: AppSpacing.lg),
+          _TestAmountSelector(schemeAmount: scheme.nextDueAmount),
         ],
       ),
       bottom: AppButton(
         text: 'Continue',
         onPressed: onContinue,
         backgroundColor: AppColors.maroonDark,
+      ),
+    );
+  }
+}
+
+class _TestAmountSelector extends ConsumerStatefulWidget {
+  const _TestAmountSelector({required this.schemeAmount});
+
+  final num schemeAmount;
+
+  @override
+  ConsumerState<_TestAmountSelector> createState() =>
+      _TestAmountSelectorState();
+}
+
+class _TestAmountSelectorState extends ConsumerState<_TestAmountSelector> {
+  static const _presetAmounts = [1, 5, 10, 50];
+
+  final _customAmountController = TextEditingController();
+  String? _inputError;
+
+  @override
+  void initState() {
+    super.initState();
+    final selectedAmount = ref.read(paymentProvider).testAmountOverride;
+    if (selectedAmount != null && !_presetAmounts.contains(selectedAmount)) {
+      _customAmountController.text = selectedAmount.toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    _customAmountController.dispose();
+    super.dispose();
+  }
+
+  void _onCustomAmountChanged(String value) {
+    final notifier = ref.read(paymentProvider.notifier);
+    if (value.isEmpty) {
+      setState(() => _inputError = null);
+      notifier.clearTestAmountOverride();
+      return;
+    }
+
+    final amount = num.tryParse(value);
+    if (amount == null || amount <= 0) {
+      setState(() => _inputError = 'Enter an amount greater than zero.');
+      notifier.clearTestAmountOverride();
+      return;
+    }
+
+    setState(() => _inputError = null);
+    notifier.selectTestAmount(amount);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final backgroundColor = isDark
+        ? AppColors.surfaceDark
+        : AppColors.surfaceLight;
+    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final primaryTextColor = isDark
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+    final secondaryTextColor = isDark
+        ? AppColors.textSecondaryDark
+        : AppColors.textSecondaryLight;
+    final testAmount = ref.watch(
+      paymentProvider.select((state) => state.testAmountOverride),
+    );
+    final displayedAmount = testAmount ?? widget.schemeAmount;
+
+    return Container(
+      padding: EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Text(
+          //   'Test Payment Amount',
+          //   style: AppTypography.sectionTitleSM(color: primaryTextColor),
+          // ),
+          // SizedBox(height: AppSpacing.xs),
+          Text(
+            'Choose a preset or enter a custom amount to pay.',
+            style: AppTypography.bodyXSmall(color: secondaryTextColor),
+          ),
+          SizedBox(height: AppSpacing.sm),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = 8.0;
+              final itemWidth = (constraints.maxWidth - (spacing * 3)) / 4;
+
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: _presetAmounts.map((amount) {
+                  final isSelected = testAmount == amount;
+
+                  return SizedBox(
+                    width: itemWidth,
+                    child: ChoiceChip(
+                      label: Center(
+                        child: Text(
+                          '₹$amount',
+                          style: AppTypography.labelMedium(
+                            color: isSelected
+                                ? AppColors.textOnGold
+                                : primaryTextColor,
+                          ),
+                        ),
+                      ),
+                      selected: isSelected,
+                      showCheckmark: false,
+                      selectedColor: AppColors.primaryGold,
+                      backgroundColor: backgroundColor,
+                      side: BorderSide(
+                        color: isSelected ? AppColors.primaryGold : borderColor,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      onSelected: (_) {
+                        _customAmountController.clear();
+                        setState(() => _inputError = null);
+                        ref
+                            .read(paymentProvider.notifier)
+                            .selectTestAmount(amount);
+                      },
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+          SizedBox(height: AppSpacing.sm),
+          TextField(
+            controller: _customAmountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            ],
+            onChanged: _onCustomAmountChanged,
+            decoration: InputDecoration(
+              prefixText: '₹ ',
+              labelText: 'Custom amount',
+              hintText: 'For example, 2.50',
+              errorText: _inputError,
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () {
+                _customAmountController.clear();
+                setState(() => _inputError = null);
+                ref.read(paymentProvider.notifier).clearTestAmountOverride();
+              },
+              child: const Text('Use scheme amount'),
+            ),
+          ),
+          Text(
+            'Amount to pay: ${AppFormatters.currencyDecimal(displayedAmount)}',
+            style: AppTypography.labelMedium(color: primaryTextColor),
+          ),
+        ],
       ),
     );
   }
@@ -363,6 +609,9 @@ class _InstallmentStep extends ConsumerWidget {
         : AppColors.textPrimaryLight;
     final selected = ref.watch(
       paymentProvider.select((v) => v.installmentType),
+    );
+    final testAmountOverride = ref.watch(
+      paymentProvider.select((v) => v.testAmountOverride),
     );
     final scheme = ref.watch(paymentProvider.select((v) => v.selectedScheme))!;
 
@@ -417,7 +666,11 @@ class _InstallmentStep extends ConsumerWidget {
           SizedBox(height: AppSpacing.sm),
           const _NoteCard(),
           SizedBox(height: AppSpacing.sm),
-          _PaymentSummary(type: selected, scheme: scheme),
+          _PaymentSummary(
+            type: selected,
+            scheme: scheme,
+            testAmountOverride: testAmountOverride,
+          ),
         ],
       ),
       bottom: AppButton(
@@ -1108,9 +1361,14 @@ class _InstallmentTile extends ConsumerWidget {
 }
 
 class _PaymentSummary extends StatelessWidget {
-  const _PaymentSummary({required this.type, required this.scheme});
+  const _PaymentSummary({
+    required this.type,
+    required this.scheme,
+    this.testAmountOverride,
+  });
   final InstallmentType type;
   final DueSchemeModel scheme;
+  final num? testAmountOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -1126,11 +1384,12 @@ class _PaymentSummary extends StatelessWidget {
         : AppColors.textSecondaryLight;
     final borderColor = darkMode ? AppColors.borderDark : AppColors.borderLight;
 
-    final amount = switch (type) {
+    final installmentAmount = switch (type) {
       InstallmentType.currentMonth => scheme.nextDueAmount,
       InstallmentType.pendingDues => scheme.pendingAmount,
       InstallmentType.advancePayment => scheme.advanceAmount,
     };
+    final amount = testAmountOverride ?? installmentAmount;
     final label = switch (type) {
       InstallmentType.currentMonth => 'Current Month',
       InstallmentType.pendingDues => 'Pending Dues',
@@ -1162,7 +1421,7 @@ class _PaymentSummary extends StatelessWidget {
           ),
           SizedBox(height: AppSpacing.sm),
           _TotalRow(
-            'Installment Amount',
+            testAmountOverride == null ? 'Installment Amount' : 'Amount to pay',
             AppFormatters.currencyDecimal(amount),
           ),
           _TotalRow('Convenience Fee', AppFormatters.currency(0)),
@@ -1284,7 +1543,7 @@ class _PaymentTile extends ConsumerWidget {
   final bool highlighted;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-final darkMode = Theme.of(context).brightness == Brightness.dark;
+    final darkMode = Theme.of(context).brightness == Brightness.dark;
     final backgroundColor = darkMode
         ? AppColors.backgroundDark
         : AppColors.backgroundLight;
@@ -1294,56 +1553,57 @@ final darkMode = Theme.of(context).brightness == Brightness.dark;
     final secondaryTextColor = darkMode
         ? AppColors.textSecondaryDark
         : AppColors.textSecondaryLight;
-        final borderColor = darkMode ? AppColors.borderDark : AppColors.borderLight;
-  return InkWell(
-    onTap: () => ref.read(paymentProvider.notifier).selectMethod(method),
-    child: Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(
-          color: highlighted ? const Color(0xFF75AC79) : borderColor,
+    final borderColor = darkMode ? AppColors.borderDark : AppColors.borderLight;
+    return InkWell(
+      onTap: () => ref.read(paymentProvider.notifier).selectMethod(method),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: highlighted ? const Color(0xFF75AC79) : borderColor,
+          ),
+          boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 4)],
         ),
-        boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 4)],
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 20,
-            backgroundColor: iconColor.withValues(alpha: .12),
-            child: Icon(icon, color: iconColor),
-          ),
-          SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: AppTypography.labelMedium(color: primaryTextColor),
-                ),
-                Text(
-                  subtitle,
-                  style: AppTypography.bodyXSmall(
-                    color: secondaryTextColor,
-                  ).copyWith(fontSize: 10),
-                ),
-              ],
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: iconColor.withValues(alpha: .12),
+              child: Icon(icon, color: iconColor),
             ),
-          ),
-          Radio<PaymentMethod>(
-            value: method,
-            groupValue: ref.watch(paymentProvider.select((v) => v.method)),
-            onChanged: (v) {
-              if (v != null) ref.read(paymentProvider.notifier).selectMethod(v);
-            },
-            activeColor: const Color(0xFF28884B),
-          ),
-        ],
+            SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: AppTypography.labelMedium(color: primaryTextColor),
+                  ),
+                  Text(
+                    subtitle,
+                    style: AppTypography.bodyXSmall(
+                      color: secondaryTextColor,
+                    ).copyWith(fontSize: 10),
+                  ),
+                ],
+              ),
+            ),
+            Radio<PaymentMethod>(
+              value: method,
+              groupValue: ref.watch(paymentProvider.select((v) => v.method)),
+              onChanged: (v) {
+                if (v != null)
+                  ref.read(paymentProvider.notifier).selectMethod(v);
+              },
+              activeColor: const Color(0xFF28884B),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
   }
 }
 
@@ -1354,9 +1614,10 @@ class _PayBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final amount = ref.watch(paymentProvider.select((v) => v.selectedAmount));
-    final isProcessing = ref.watch(
-      paymentProvider.select((v) => v.isProcessing),
-    );
+    final isProcessing =
+        ref.watch(paymentProvider.select((v) => v.isProcessing)) ||
+        ref.watch(juspayPaymentProvider.select((v) => v.isLoading)) ||
+        ref.watch(profileProvider.select((v) => v.isLoading));
 
     return Container(
       padding: const EdgeInsets.all(10),

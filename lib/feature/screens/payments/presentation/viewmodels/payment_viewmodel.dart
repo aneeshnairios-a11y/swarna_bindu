@@ -1,11 +1,13 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/models/juspay_order_status_model.dart';
+import '../../data/models/juspay_payment_initiation_model.dart';
 import '../../data/models/payment_dues_model.dart';
 import '../../data/models/payment_initialize_model.dart';
 import '../../data/models/payment_verify_model.dart';
-import '../../data/repository/payments_repository.dart';
-import '../../data/models/juspay_order_status_model.dart';
 import '../../data/repository/juspay_payment_repository.dart';
+import '../../data/repository/payments_repository.dart';
 
 
 enum PaymentMethod { upi, card, netBanking }
@@ -61,6 +63,7 @@ class PaymentState {
     this.transactionId,
     this.step = PaymentFlowStep.scheme,
     this.installmentType = InstallmentType.currentMonth,
+    this.testAmountOverride,
     this.userSchemeId,
     this.duesStatus = DuesLoadStatus.idle,
     this.dues,
@@ -75,6 +78,7 @@ class PaymentState {
   final String? transactionId;
   final PaymentFlowStep step;
   final InstallmentType installmentType;
+  final num? testAmountOverride;
 
   /// The scheme this checkout session is for (route's enrollmentId is
   /// treated as the userSchemeId — see CheckoutScreen).
@@ -105,6 +109,7 @@ class PaymentState {
 
   /// The amount to charge for the currently-selected installment type.
   num get selectedAmount {
+    if (testAmountOverride != null) return testAmountOverride!;
     final scheme = selectedScheme;
     if (scheme == null) return 0;
     return switch (installmentType) {
@@ -121,6 +126,7 @@ class PaymentState {
     String? transactionId,
     PaymentFlowStep? step,
     InstallmentType? installmentType,
+    num? testAmountOverride,
     String? userSchemeId,
     DuesLoadStatus? duesStatus,
     PaymentDuesModel? dues,
@@ -128,6 +134,7 @@ class PaymentState {
     PaymentInitializeModel? initializeResult,
     PaymentVerifyModel? verifyResult,
     bool clearError = false,
+    bool clearTestAmountOverride = false,
   }) {
     return PaymentState(
       method: method ?? this.method,
@@ -136,6 +143,9 @@ class PaymentState {
       transactionId: transactionId ?? this.transactionId,
       step: step ?? this.step,
       installmentType: installmentType ?? this.installmentType,
+      testAmountOverride: clearTestAmountOverride
+          ? null
+          : testAmountOverride ?? this.testAmountOverride,
       userSchemeId: userSchemeId ?? this.userSchemeId,
       duesStatus: duesStatus ?? this.duesStatus,
       dues: dues ?? this.dues,
@@ -158,6 +168,17 @@ class PaymentNotifier extends Notifier<PaymentState> {
 
   void selectInstallment(InstallmentType type) {
     state = state.copyWith(installmentType: type);
+  }
+
+  void selectTestAmount(num amount) {
+    if (amount <= 0) {
+      throw ArgumentError.value(amount, 'amount', 'Must be greater than zero.');
+    }
+    state = state.copyWith(testAmountOverride: amount);
+  }
+
+  void clearTestAmountOverride() {
+    state = state.copyWith(clearTestAmountOverride: true);
   }
 
   void goTo(PaymentFlowStep step) => state = state.copyWith(step: step);
@@ -289,11 +310,13 @@ enum JuspayStatusCheck { idle, loading, success, failure }
 class JuspayPaymentState {
   const JuspayPaymentState({
     this.status = JuspayStatusCheck.idle,
+    this.initiation,
     this.orderStatus,
     this.errorMessage,
   });
 
   final JuspayStatusCheck status;
+  final JuspayPaymentInitiationModel? initiation;
   final JuspayOrderStatusModel? orderStatus;
   final String? errorMessage;
 
@@ -305,11 +328,13 @@ class JuspayPaymentState {
 
   JuspayPaymentState copyWith({
     JuspayStatusCheck? status,
+    JuspayPaymentInitiationModel? initiation,
     JuspayOrderStatusModel? orderStatus,
     String? errorMessage,
   }) {
     return JuspayPaymentState(
       status: status ?? this.status,
+      initiation: initiation ?? this.initiation,
       orderStatus: orderStatus ?? this.orderStatus,
       errorMessage: errorMessage,
     );
@@ -320,9 +345,44 @@ class JuspayPaymentNotifier extends Notifier<JuspayPaymentState> {
   @override
   JuspayPaymentState build() => const JuspayPaymentState();
 
+  Future<void> initiatePayment({
+    required String amount,
+    required String customerName,
+    required String customerPhone,
+  }) async {
+    state = const JuspayPaymentState(status: JuspayStatusCheck.loading);
+
+    try {
+      final result = await ref
+          .read(juspayPaymentRepositoryProvider)
+          .initiatePayment(
+            amount: amount,
+            customerName: customerName,
+            customerPhone: customerPhone,
+          );
+
+      if (!ref.mounted) return;
+      state = JuspayPaymentState(initiation: result);
+    } on DioException {
+      if (!ref.mounted) return;
+      state = const JuspayPaymentState(
+        status: JuspayStatusCheck.failure,
+        errorMessage: 'Unable to start payment. Please try again.',
+      );
+    } on FormatException catch (error) {
+      if (!ref.mounted) return;
+      state = JuspayPaymentState(
+        status: JuspayStatusCheck.failure,
+        errorMessage: error.message,
+      );
+    }
+  }
+
   Future<void> checkOrderStatus(String orderId) async {
-    state = const JuspayPaymentState(
+    final initiation = state.initiation;
+    state = JuspayPaymentState(
       status: JuspayStatusCheck.loading,
+      initiation: initiation,
     );
 
     try {
@@ -336,6 +396,7 @@ class JuspayPaymentNotifier extends Notifier<JuspayPaymentState> {
         status: result.isCharged
             ? JuspayStatusCheck.success
             : JuspayStatusCheck.failure,
+        initiation: initiation,
         orderStatus: result,
       );
     } catch (e) {
@@ -343,6 +404,7 @@ class JuspayPaymentNotifier extends Notifier<JuspayPaymentState> {
 
       state = JuspayPaymentState(
         status: JuspayStatusCheck.failure,
+        initiation: initiation,
         errorMessage: 'Unable to verify payment status. Please try again.',
       );
     }
