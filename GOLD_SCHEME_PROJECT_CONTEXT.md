@@ -22,7 +22,7 @@ Customers join monthly gold savings plans at jewellery stores. They pay installm
 ### User Roles (same Flutter app, role-based UI)
 | Role | Flutter Scope |
 |------|--------------|
-| Customer | OTP login, scheme browse, passbook, Razorpay payments, gold balance, redemption, KYC, FCM |
+| Customer | OTP login, scheme browse, passbook, HDFC SmartGateway payments, gold balance, redemption, KYC, FCM |
 | Agent (field officer) | Due list, cash collection, GPS check-in, offline mode (Hive queue), bulk sync |
 | Store Owner / Admin | Web panel only — NOT Flutter scope |
 | Super Admin | Web panel only — NOT Flutter scope |
@@ -133,7 +133,7 @@ Border:      #2E2E4A
 | Gold display | 3 decimal places | Per spec: 1.234 g |
 | Images | cached_network_image | All remote images |
 | KYC compress | flutter_image_compress | Max 2MB before upload |
-| Payments | Razorpay SDK | Server creates order → SDK → server verifies |
+| Payments | HDFC SmartGateway HyperSDK | Backend creates the session → HyperSDK checkout → backend verifies the transaction |
 | Crash reporting | Firebase Crashlytics | Phase 2 |
 | Fonts | Google Fonts (Noto Sans) + local Noto Serif Malayalam | |
 
@@ -182,11 +182,12 @@ PATCH  /enrollments/:id/status         Pause/cancel/default
 
 ### Payment Endpoints
 ```
-POST /payments/create-order    Create Razorpay order → order_id
-POST /payments/verify          Verify HMAC signature, credit installment
+POST /payments/initialize      Auth: userSchemeId, installmentType, amount, platform → transactionId, sdkPayload
+POST /payments/verify          Auth: transactionId → server-verified payment status
 POST /installments             Record offline/cash payment (Agent)
 POST /installments/sync        Bulk sync offline payments (Agent)
 ```
+HyperSDK callback results are not proof of payment; verify only through the backend. Retry pending verification about every 15 seconds for up to 90 seconds, then show pending and allow a manual status check. Android/iOS currently use the HDFC sandbox client ID `hdfcmaster`; replace it with the production client ID and configuration from HDFC before release.
 
 ### Gold Rate Endpoints
 ```
@@ -242,7 +243,7 @@ GET  /agents/:id/collections  Historical collections
 - Dio HTTP client + JWT interceptor + 401 silent refresh
 - flutter_secure_storage for tokens
 - Real API calls replacing mock data in ViewModels
-- Razorpay payment integration
+- HDFC SmartGateway HyperSDK payment integration
 - FCM push notifications + deep links
 - Hive offline queue for agent
 - GPS check-in
@@ -296,7 +297,7 @@ GET  /agents/:id/collections  Historical collections
 | Scheme Detail | `/app/schemes/:id` | ⬜ Todo | Full detail + gold calculator |
 | My Enrollments | `/app/enrollments` | ⬜ Todo | Active + completed tabs |
 | Passbook | `/app/enrollments/:id/passbook` | ⬜ Todo | Timeline list, month grouping, PDF download |
-| Payment | `/app/pay/:enrollmentId` | ⬜ Todo | Amount chips, gold preview, Razorpay CTA |
+| Payment | `/app/pay/:enrollmentId` | 🧪 Client testing | Installment selection, HDFC HyperSDK checkout, backend-verified receipt |
 | Payment Success | `/app/pay/success` | ⬜ Todo | Lottie animation, receipt, gold credited |
 | Profile | `/app/profile` | ⬜ Todo | Name, phone, KYC badge, edit, settings |
 | Edit Profile | `/app/profile/edit` | ⬜ Todo | Name, email, language picker |
@@ -357,8 +358,8 @@ gold_scheme/
 
 ### Security (non-negotiable)
 - NEVER store tokens in SharedPreferences — use flutter_secure_storage only
-- NEVER generate Razorpay orders in Flutter — always call POST /payments/create-order
-- NEVER trust Razorpay client callback alone — always call POST /payments/verify
+- NEVER create HDFC payment orders in Flutter — call POST /payments/initialize
+- NEVER trust the HyperSDK callback alone — always call POST /payments/verify
 - SSL certificate pinning for production builds (Phase 2)
 
 ### Gold Calculation Rule
@@ -431,7 +432,7 @@ dio: ^5.4.3+1
 connectivity_plus: ^6.0.3
 
 # Payments
-razorpay_flutter: ^1.3.6
+hypersdkflutter: ^4.0.62
 
 # Firebase
 firebase_core: ^3.3.0

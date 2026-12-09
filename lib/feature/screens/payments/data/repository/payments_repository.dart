@@ -44,6 +44,7 @@ class PaymentsRepository {
     required String userSchemeId,
     required String installmentType,
     required num amount,
+    required String platform,
   }) {
     return _apiClient.post<PaymentInitializeModel>(
       ApiEndpoints.paymentInitialize,
@@ -51,6 +52,7 @@ class PaymentsRepository {
         'userSchemeId': userSchemeId,
         'installmentType': installmentType,
         'amount': amount,
+        'platform': platform,
       },
       parser: (json) => PaymentInitializeModel.fromJson(json as Map<String, dynamic>?),
     );
@@ -58,16 +60,10 @@ class PaymentsRepository {
 
   Future<ApiResult<PaymentVerifyModel>> verifyPayment({
     required String transactionId,
-    required String status,
-    required String paymentMethod,
   }) {
     return _apiClient.post<PaymentVerifyModel>(
       ApiEndpoints.paymentVerify,
-      data: {
-        'transactionId': transactionId,
-        'status': status,
-        'paymentMethod': paymentMethod,
-      },
+      data: {'transactionId': transactionId},
       parser: (json) => PaymentVerifyModel.fromJson(json as Map<String, dynamic>?),
     );
   }

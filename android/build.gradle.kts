@@ -1,3 +1,7 @@
+buildscript {
+    extra["clientId"] = "hdfcmaster"
+}
+
 allprojects {
     repositories {
         google()

@@ -17,6 +17,7 @@ class JuspayPaymentRepository {
     required String amount,
     required String customerName,
     required String customerPhone,
+    String? customerEmail,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '$_baseUrl/initiateJuspayPayment',
@@ -24,6 +25,7 @@ class JuspayPaymentRepository {
         'amount': amount,
         'customerName': customerName,
         'customerPhone': customerPhone,
+        'customerEmail': ?customerEmail,
       },
     );
 

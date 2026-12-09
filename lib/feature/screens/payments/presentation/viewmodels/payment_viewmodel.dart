@@ -1,29 +1,15 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/models/juspay_order_status_model.dart';
-import '../../data/models/juspay_payment_initiation_model.dart';
 import '../../data/models/payment_dues_model.dart';
 import '../../data/models/payment_initialize_model.dart';
 import '../../data/models/payment_verify_model.dart';
-import '../../data/repository/juspay_payment_repository.dart';
 import '../../data/repository/payments_repository.dart';
 
+enum PaymentMethod { upi, card, netBanking, other }
 
-enum PaymentMethod { upi, card, netBanking }
+enum PaymentStatus { idle, processing, pending, success, failure }
 
-extension PaymentMethodX on PaymentMethod {
-  /// String sent as `paymentMethod` to POST /payments/verify.
-  String get apiLabel => switch (this) {
-    PaymentMethod.upi => 'UPI - Google Pay',
-    PaymentMethod.card => 'Card',
-    PaymentMethod.netBanking => 'Net Banking',
-  };
-}
-
-enum PaymentStatus { idle, processing, success, failure }
-
-enum PaymentFlowStep { scheme, installment, payment, processing, success }
+enum PaymentFlowStep { scheme, installment, processing, success }
 
 enum InstallmentType { currentMonth, pendingDues, advancePayment }
 
@@ -33,6 +19,15 @@ extension InstallmentTypeX on InstallmentType {
     InstallmentType.currentMonth => 'CURRENT_MONTH',
     InstallmentType.pendingDues => 'PENDING_DUES',
     InstallmentType.advancePayment => 'ADVANCE_PAYMENT',
+  };
+}
+
+extension PaymentMethodX on PaymentMethod {
+  String get apiLabel => switch (this) {
+    PaymentMethod.upi => 'UPI',
+    PaymentMethod.card => 'Card',
+    PaymentMethod.netBanking => 'Net Banking',
+    PaymentMethod.other => 'HDFC SmartGateway',
   };
 }
 
@@ -57,7 +52,7 @@ class PaymentReceipt {
 
 class PaymentState {
   const PaymentState({
-    this.method = PaymentMethod.upi,
+    this.method = PaymentMethod.other,
     this.status = PaymentStatus.idle,
     this.errorMessage,
     this.transactionId,
@@ -92,6 +87,7 @@ class PaymentState {
   final PaymentVerifyModel? verifyResult;
 
   bool get isProcessing => status == PaymentStatus.processing;
+  bool get isPending => status == PaymentStatus.pending;
   bool get isSuccessful => status == PaymentStatus.success;
   bool get isFailed => status == PaymentStatus.failure;
   bool get isDuesLoading => duesStatus == DuesLoadStatus.loading;
@@ -135,12 +131,17 @@ class PaymentState {
     PaymentVerifyModel? verifyResult,
     bool clearError = false,
     bool clearTestAmountOverride = false,
+    bool clearTransactionId = false,
+    bool clearInitializeResult = false,
+    bool clearVerifyResult = false,
   }) {
     return PaymentState(
       method: method ?? this.method,
       status: status ?? this.status,
       errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
-      transactionId: transactionId ?? this.transactionId,
+      transactionId: clearTransactionId
+          ? null
+          : transactionId ?? this.transactionId,
       step: step ?? this.step,
       installmentType: installmentType ?? this.installmentType,
       testAmountOverride: clearTestAmountOverride
@@ -150,8 +151,12 @@ class PaymentState {
       duesStatus: duesStatus ?? this.duesStatus,
       dues: dues ?? this.dues,
       duesErrorMessage: duesErrorMessage,
-      initializeResult: initializeResult ?? this.initializeResult,
-      verifyResult: verifyResult ?? this.verifyResult,
+      initializeResult: clearInitializeResult
+          ? null
+          : initializeResult ?? this.initializeResult,
+      verifyResult: clearVerifyResult
+          ? null
+          : verifyResult ?? this.verifyResult,
     );
   }
 }
@@ -159,12 +164,6 @@ class PaymentState {
 class PaymentNotifier extends Notifier<PaymentState> {
   @override
   PaymentState build() => const PaymentState();
-
-  void selectMethod(PaymentMethod method) {
-    if (!state.isProcessing) {
-      state = state.copyWith(method: method, clearError: true);
-    }
-  }
 
   void selectInstallment(InstallmentType type) {
     state = state.copyWith(installmentType: type);
@@ -187,8 +186,8 @@ class PaymentNotifier extends Notifier<PaymentState> {
     final previous = switch (state.step) {
       PaymentFlowStep.scheme => PaymentFlowStep.scheme,
       PaymentFlowStep.installment => PaymentFlowStep.scheme,
-      PaymentFlowStep.payment => PaymentFlowStep.installment,
-      PaymentFlowStep.processing || PaymentFlowStep.success => PaymentFlowStep.payment,
+      PaymentFlowStep.processing || PaymentFlowStep.success =>
+        PaymentFlowStep.installment,
     };
     state = state.copyWith(step: previous);
   }
@@ -221,78 +220,69 @@ class PaymentNotifier extends Notifier<PaymentState> {
     return loadDues(id);
   }
 
-  /// initialize -> verify, in sequence. Sets [PaymentState.errorMessage] and
-  /// [PaymentStatus.failure] on either step's failure — never silently
-  /// "succeeds" the way the old mock did.
-  Future<void> pay() async {
-    final scheme = state.selectedScheme;
-    final userSchemeId = state.userSchemeId;
-    if (scheme == null || userSchemeId == null) {
-      state = state.copyWith(
-        status: PaymentStatus.failure,
-        step: PaymentFlowStep.processing,
-        errorMessage: 'Scheme details not found. Please go back and try again.',
-      );
-      return;
-    }
+  void beginPayment() {
+    state = state.copyWith(
+      status: PaymentStatus.processing,
+      step: PaymentFlowStep.installment,
+      clearError: true,
+      clearTransactionId: true,
+      clearInitializeResult: true,
+      clearVerifyResult: true,
+    );
+  }
 
+  void setInitialized(PaymentInitializeModel data) {
+    state = state.copyWith(
+      initializeResult: data,
+      transactionId: data.transactionId,
+    );
+  }
+
+  void beginVerification() {
     state = state.copyWith(
       status: PaymentStatus.processing,
       step: PaymentFlowStep.processing,
       clearError: true,
     );
+  }
 
-    final repo = ref.read(paymentsRepositoryProvider);
-
-    final initResult = await repo.initializePayment(
-      userSchemeId: userSchemeId,
-      installmentType: state.installmentType.apiValue,
-      amount: state.selectedAmount,
-    );
-    if (!ref.mounted) return;
-
-    String? txnId;
-    final initFailed = initResult.when(
-      success: (data) {
-        txnId = data.transactionId;
-        state = state.copyWith(initializeResult: data, transactionId: data.transactionId);
-        return false;
-      },
-      failure: (e) {
-        state = state.copyWith(status: PaymentStatus.failure, errorMessage: e.message);
-        return true;
-      },
-    );
-    if (initFailed || txnId == null || txnId!.isEmpty) return;
-
-    final verifyResult = await repo.verifyPayment(
-      transactionId: txnId!,
-      status: 'SUCCESSFUL',
-      paymentMethod: state.method.apiLabel,
-    );
-    if (!ref.mounted) return;
-
-    verifyResult.when(
-      success: (data) {
-        state = state.copyWith(
-          status: PaymentStatus.success,
-          step: PaymentFlowStep.success,
-          verifyResult: data,
-          transactionId: data.payment.transactionId,
-        );
-      },
-      failure: (e) {
-        state = state.copyWith(status: PaymentStatus.failure, errorMessage: e.message);
-      },
+  void setPending({String? message}) {
+    state = state.copyWith(
+      status: PaymentStatus.pending,
+      errorMessage: message,
     );
   }
 
-  /// Lets the Processing step's "Try Again" button re-attempt from the
-  /// Method step without losing the loaded dues/selection.
+  void setVerified(PaymentVerifyModel data) {
+    state = state.copyWith(
+      status: PaymentStatus.success,
+      step: PaymentFlowStep.success,
+      verifyResult: data,
+      transactionId: data.transactionId,
+      clearError: true,
+    );
+  }
+
+  void setFailure(String message) {
+    state = state.copyWith(
+      status: PaymentStatus.failure,
+      step: PaymentFlowStep.processing,
+      errorMessage: message,
+    );
+  }
+
+  void cancelPayment() {
+    state = state.copyWith(
+      status: PaymentStatus.idle,
+      step: PaymentFlowStep.installment,
+      clearError: true,
+    );
+  }
+
   void retryPayment() {
     state = state.copyWith(
       status: PaymentStatus.idle,
-      step: PaymentFlowStep.payment,
+      step: PaymentFlowStep.installment,
       clearError: true,
     );
   }
@@ -302,120 +292,4 @@ class PaymentNotifier extends Notifier<PaymentState> {
 
 final paymentProvider = NotifierProvider.autoDispose<PaymentNotifier, PaymentState>(
   PaymentNotifier.new,
-);
-
-
-enum JuspayStatusCheck { idle, loading, success, failure }
-
-class JuspayPaymentState {
-  const JuspayPaymentState({
-    this.status = JuspayStatusCheck.idle,
-    this.initiation,
-    this.orderStatus,
-    this.errorMessage,
-  });
-
-  final JuspayStatusCheck status;
-  final JuspayPaymentInitiationModel? initiation;
-  final JuspayOrderStatusModel? orderStatus;
-  final String? errorMessage;
-
-  bool get isLoading => status == JuspayStatusCheck.loading;
-  bool get isSuccess =>
-      status == JuspayStatusCheck.success &&
-      (orderStatus?.isCharged ?? false);
-  bool get isFailure => status == JuspayStatusCheck.failure;
-
-  JuspayPaymentState copyWith({
-    JuspayStatusCheck? status,
-    JuspayPaymentInitiationModel? initiation,
-    JuspayOrderStatusModel? orderStatus,
-    String? errorMessage,
-  }) {
-    return JuspayPaymentState(
-      status: status ?? this.status,
-      initiation: initiation ?? this.initiation,
-      orderStatus: orderStatus ?? this.orderStatus,
-      errorMessage: errorMessage,
-    );
-  }
-}
-
-class JuspayPaymentNotifier extends Notifier<JuspayPaymentState> {
-  @override
-  JuspayPaymentState build() => const JuspayPaymentState();
-
-  Future<void> initiatePayment({
-    required String amount,
-    required String customerName,
-    required String customerPhone,
-  }) async {
-    state = const JuspayPaymentState(status: JuspayStatusCheck.loading);
-
-    try {
-      final result = await ref
-          .read(juspayPaymentRepositoryProvider)
-          .initiatePayment(
-            amount: amount,
-            customerName: customerName,
-            customerPhone: customerPhone,
-          );
-
-      if (!ref.mounted) return;
-      state = JuspayPaymentState(initiation: result);
-    } on DioException {
-      if (!ref.mounted) return;
-      state = const JuspayPaymentState(
-        status: JuspayStatusCheck.failure,
-        errorMessage: 'Unable to start payment. Please try again.',
-      );
-    } on FormatException catch (error) {
-      if (!ref.mounted) return;
-      state = JuspayPaymentState(
-        status: JuspayStatusCheck.failure,
-        errorMessage: error.message,
-      );
-    }
-  }
-
-  Future<void> checkOrderStatus(String orderId) async {
-    final initiation = state.initiation;
-    state = JuspayPaymentState(
-      status: JuspayStatusCheck.loading,
-      initiation: initiation,
-    );
-
-    try {
-      final result = await ref
-          .read(juspayPaymentRepositoryProvider)
-          .getOrderStatus(orderId);
-
-      if (!ref.mounted) return;
-
-      state = JuspayPaymentState(
-        status: result.isCharged
-            ? JuspayStatusCheck.success
-            : JuspayStatusCheck.failure,
-        initiation: initiation,
-        orderStatus: result,
-      );
-    } catch (e) {
-      if (!ref.mounted) return;
-
-      state = JuspayPaymentState(
-        status: JuspayStatusCheck.failure,
-        initiation: initiation,
-        errorMessage: 'Unable to verify payment status. Please try again.',
-      );
-    }
-  }
-
-  void reset() {
-    state = const JuspayPaymentState();
-  }
-}
-
-final juspayPaymentProvider =
-    NotifierProvider.autoDispose<JuspayPaymentNotifier, JuspayPaymentState>(
-  JuspayPaymentNotifier.new,
 );

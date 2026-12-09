@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,10 +11,11 @@ import 'package:swarna_bindu/core/theme/app_colors.dart';
 import 'package:swarna_bindu/core/theme/app_spacing.dart';
 import 'package:swarna_bindu/core/theme/app_typography.dart';
 import 'package:swarna_bindu/feature/global_widgets/common_button.dart';
-import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_failure_screen.dart';
-import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_gateway_webview.dart';
+import 'package:swarna_bindu/feature/screens/payments/data/models/payment_initialize_model.dart';
+import 'package:swarna_bindu/feature/screens/payments/data/models/payment_verify_model.dart';
+import 'package:swarna_bindu/feature/screens/payments/data/repository/payments_repository.dart';
+import 'package:swarna_bindu/feature/screens/payments/presentation/screens/hypercheckout_payment_screen.dart';
 import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_success_screen.dart';
-import 'package:swarna_bindu/feature/screens/profile/presentation/viewmodels/profile_viewmodel.dart';
 import '../../data/models/payment_dues_model.dart';
 import '../viewmodels/payment_viewmodel.dart';
 
@@ -28,7 +32,8 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 }
 
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
-  bool _isStartingJuspayPayment = false;
+  bool _isStartingPayment = false;
+  bool _isCheckingPayment = false;
 
   @override
   void initState() {
@@ -38,21 +43,18 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
-  Future<void> _startJuspayPayment() async {
-    if (_isStartingJuspayPayment) return;
-    _isStartingJuspayPayment = true;
+  Future<void> _startHyperCheckout() async {
+    if (_isStartingPayment) return;
+    _isStartingPayment = true;
 
     try {
-      await _runJuspayPayment();
+      await _runHyperCheckout();
     } finally {
-      _isStartingJuspayPayment = false;
+      _isStartingPayment = false;
     }
   }
 
-  Future<void> _runJuspayPayment() async {
-    final juspayNotifier = ref.read(juspayPaymentProvider.notifier);
-    juspayNotifier.reset();
-
+  Future<void> _runHyperCheckout() async {
     final paymentState = ref.read(paymentProvider);
     final amount = paymentState.selectedAmount;
     if (amount <= 0) {
@@ -60,80 +62,59 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return;
     }
 
-    final customer = await _loadCustomerDetails();
-    if (!mounted || customer == null) return;
-
-    await juspayNotifier.initiatePayment(
-      amount: amount.toStringAsFixed(2),
-      customerName: customer.name,
-      customerPhone: customer.phone,
-    );
-
-    if (!mounted) return;
-
-    final initiation = ref.read(juspayPaymentProvider).initiation;
-    if (initiation == null) {
-      final errorMessage = ref.read(juspayPaymentProvider).errorMessage;
-      _showPaymentMessage(
-        errorMessage ?? 'Unable to start payment. Please try again.',
-      );
+    final platform = switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      _ => null,
+    };
+    if (platform == null) {
+      _showPaymentMessage('Payments are only available on Android and iOS.');
       return;
     }
 
-    final callbackUri = await Navigator.of(context).push<Uri>(
+    final notifier = ref.read(paymentProvider.notifier);
+    final userSchemeId = paymentState.userSchemeId;
+    if (userSchemeId == null || userSchemeId.isEmpty) {
+      notifier.setFailure('Scheme details not found. Please try again.');
+      return;
+    }
+
+    notifier.beginPayment();
+    final initializeResult = await ref
+        .read(paymentsRepositoryProvider)
+        .initializePayment(
+          userSchemeId: userSchemeId,
+          installmentType: paymentState.installmentType.apiValue,
+          amount: amount,
+          platform: platform,
+        );
+    if (!mounted) return;
+
+    PaymentInitializeModel? initialization;
+    initializeResult.when(
+      success: (data) {
+        initialization = data;
+        notifier.setInitialized(data);
+      },
+      failure: (error) => notifier.setFailure(error.message),
+    );
+    if (initialization == null) return;
+
+    final sdkResult = await Navigator.of(context).push<HyperCheckoutResult>(
       MaterialPageRoute(
-        builder: (_) => PaymentGatewayWebView(
-          paymentUrl: initiation.paymentUrl,
+        builder: (_) => HyperCheckoutPaymentScreen(
+          sdkPayload: initialization!.sdkPayload,
         ),
       ),
     );
 
-    if (!mounted || callbackUri == null) return;
-
-    await juspayNotifier.checkOrderStatus(initiation.orderId);
-
     if (!mounted) return;
-
-    _showPaymentResult(
-      ref.read(juspayPaymentProvider),
-      initiation.orderId,
-    );
-  }
-
-  Future<({String name, String phone})?> _loadCustomerDetails() async {
-    var profileState = ref.read(profileProvider);
-    if (!profileState.hasData) {
-      await ref.read(profileProvider.notifier).load();
-      if (!mounted) return null;
-      profileState = ref.read(profileProvider);
+    if (sdkResult == null || sdkResult.isUserBackPressed) {
+      notifier.cancelPayment();
+      return;
     }
 
-    final profile = profileState.data?.profile;
-    if (profile == null) {
-      _showPaymentMessage(
-        profileState.errorMessage ??
-            'Unable to load your profile details for payment.',
-      );
-      return null;
-    }
-
-    final digits = profile.mobileNumber.replaceAll(RegExp(r'\D'), '');
-    final phone = switch (digits.length) {
-      10 => digits,
-      12 when digits.startsWith('91') => digits.substring(2),
-      _ => null,
-    };
-    if (phone == null) {
-      _showPaymentMessage(
-        'Add a valid 10-digit mobile number to your profile before paying.',
-      );
-      return null;
-    }
-
-    return (
-      name: profile.personalInfo.fullName ?? 'Customer',
-      phone: phone,
-    );
+    await _verifyPayment(initialization!.transactionId, pollPending: true);
   }
 
   void _showPaymentMessage(String message) {
@@ -142,58 +123,111 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _showPaymentResult(JuspayPaymentState juspayState, String orderId) {
-    final orderStatus = juspayState.orderStatus;
-    if (juspayState.isSuccess && orderStatus != null) {
-      final receipt = PaymentReceipt(
-        enrollmentId: widget.enrollmentId,
-        amount: orderStatus.amount.toDouble(),
-        transactionId: orderStatus.orderId,
-        method: ref.read(paymentProvider).method,
-      );
+  Future<void> _verifyPayment(
+    String transactionId, {
+    required bool pollPending,
+  }) async {
+    if (_isCheckingPayment) return;
+    _isCheckingPayment = true;
 
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => PaymentSuccessScreen(receipt: receipt),
-        ),
-      );
+    try {
+      final notifier = ref.read(paymentProvider.notifier);
+      notifier.beginVerification();
+      final deadline = DateTime.now().add(const Duration(seconds: 90));
 
-      return;
+      while (true) {
+        final result = await ref
+            .read(paymentsRepositoryProvider)
+            .verifyPayment(transactionId: transactionId);
+        if (!mounted) return;
+
+        var isPending = false;
+        var isTerminal = false;
+
+        result.when(
+          success: (verification) {
+            if (verification.isSuccessful) {
+              notifier.setVerified(verification);
+              _showSuccessfulPayment(verification);
+              isTerminal = true;
+            } else if (verification.isFailed) {
+              notifier.setFailure('Payment failed. Please try again.');
+              isTerminal = true;
+            } else {
+              notifier.setPending(
+                message:
+                    'The bank is still confirming your payment. Please wait.',
+              );
+              isPending = true;
+            }
+          },
+          failure: (error) {
+            if (error.errorCode == 'PAYMENT_FAILED') {
+              notifier.setFailure(error.message);
+              isTerminal = true;
+            } else {
+              notifier.setPending(
+                message:
+                    'We could not confirm the payment yet. Please check again shortly.',
+              );
+              isPending = true;
+            }
+          },
+        );
+
+        if (isTerminal || !isPending || !pollPending) return;
+
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) return;
+        final jitteredDelay = Duration(seconds: 13 + Random().nextInt(5));
+        await Future<void>.delayed(
+          jitteredDelay < remaining ? jitteredDelay : remaining,
+        );
+        if (!mounted || !DateTime.now().isBefore(deadline)) return;
+      }
+    } finally {
+      _isCheckingPayment = false;
     }
-
-    _showPaymentFailure(
-      orderId: orderStatus?.orderId ?? orderId,
-      amount: orderStatus?.amount ?? ref.read(paymentProvider).selectedAmount,
-      message:
-          juspayState.errorMessage ?? 'Your payment could not be completed.',
-    );
   }
 
-  void _showPaymentFailure({
-    required String orderId,
-    num? amount,
-    required String message,
-  }) {
-    final failureAmount = amount ?? ref.read(paymentProvider).selectedAmount;
+  void _showSuccessfulPayment(PaymentVerifyModel verification) {
+    final payment = verification.payment;
+    if (payment == null) return;
+
+    final paymentMethod = payment.paymentMethod.toLowerCase();
+    final method = paymentMethod.contains('upi')
+        ? PaymentMethod.upi
+        : paymentMethod.contains('card') ||
+              paymentMethod.contains('visa') ||
+              paymentMethod.contains('mastercard')
+        ? PaymentMethod.card
+        : paymentMethod.contains('net') || paymentMethod.contains('nb_')
+        ? PaymentMethod.netBanking
+        : PaymentMethod.other;
 
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => PaymentFailureScreen(
-          orderId: orderId,
-          amount: failureAmount,
-          message: message,
-          enrollmentId: widget.enrollmentId,
+        builder: (_) => PaymentSuccessScreen(
+          receipt: PaymentReceipt(
+            enrollmentId: widget.enrollmentId,
+            amount: payment.amountPaid.toDouble(),
+            transactionId: payment.transactionId,
+            method: method,
+          ),
         ),
       ),
     );
   }
 
+  void _checkPaymentStatus() {
+    final transactionId = ref.read(paymentProvider).transactionId;
+    if (transactionId != null && transactionId.isNotEmpty) {
+      _verifyPayment(transactionId, pollPending: false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Keep the auto-disposed status provider alive while this route awaits
-    // the payment WebView callback.
-    ref.watch(juspayPaymentProvider);
-    ref.watch(profileProvider);
     final state = ref.watch(paymentProvider);
 
     if (state.isDuesLoading) {
@@ -228,18 +262,22 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         onBack: () => context.pop(),
       ),
       PaymentFlowStep.installment => _InstallmentStep(
-        onBack: () => ref.read(paymentProvider.notifier).goBack(),
-        onContinue: () =>
-            ref.read(paymentProvider.notifier).goTo(PaymentFlowStep.payment),
-      ),
-      PaymentFlowStep.payment => _MethodStep(
-        onBack: () => ref.read(paymentProvider.notifier).goBack(),
-        onPay: _startJuspayPayment,
+        onBack: state.isProcessing
+            ? null
+            : () => ref.read(paymentProvider.notifier).goBack(),
+        onPay: _startHyperCheckout,
       ),
 
       PaymentFlowStep.processing => _ProcessingStep(
-        onRetry: () => ref.read(paymentProvider.notifier).retryPayment(),
-        onPayAgain: () => ref.read(paymentProvider.notifier).pay(),
+        onRetry: () {
+          if (ref.read(paymentProvider).isPending) {
+            ref.read(paymentProvider.notifier).goBack();
+          } else {
+            ref.read(paymentProvider.notifier).retryPayment();
+          }
+        },
+        onPayAgain: _startHyperCheckout,
+        onCheckStatus: _checkPaymentStatus,
       ),
       PaymentFlowStep.success => _SuccessStep(onBack: () => context.pop()),
     };
@@ -328,7 +366,7 @@ class _FlowScaffold extends StatelessWidget {
     this.bottom,
   });
   final String title;
-  final VoidCallback onBack;
+  final VoidCallback? onBack;
   final Widget body;
   final Widget? bottom;
 
@@ -350,10 +388,11 @@ class _FlowScaffold extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(5, 8, 16, 8),
               child: Row(
                 children: [
-                  IconButton(
-                    onPressed: onBack,
-                    icon: Icon(Icons.arrow_back, color: primaryTextColor),
-                  ),
+                  if (onBack != null)
+                    IconButton(
+                      onPressed: onBack,
+                      icon: Icon(Icons.arrow_back, color: primaryTextColor),
+                    ),
                   Text(
                     title,
                     style: AppTypography.headingSM(color: primaryTextColor),
@@ -597,9 +636,9 @@ class _TestAmountSelectorState extends ConsumerState<_TestAmountSelector> {
 }
 
 class _InstallmentStep extends ConsumerWidget {
-  const _InstallmentStep({required this.onBack, required this.onContinue});
-  final VoidCallback onBack;
-  final VoidCallback onContinue;
+  const _InstallmentStep({required this.onBack, required this.onPay});
+  final VoidCallback? onBack;
+  final VoidCallback onPay;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -673,97 +712,20 @@ class _InstallmentStep extends ConsumerWidget {
           ),
         ],
       ),
-      bottom: AppButton(
-        text: 'Continue',
-        onPressed: onContinue,
-        backgroundColor: AppColors.maroonDark,
-      ),
-    );
-  }
-}
-
-class _MethodStep extends ConsumerWidget {
-  const _MethodStep({required this.onBack, required this.onPay});
-  final VoidCallback onBack;
-  final VoidCallback onPay;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final darkMode = Theme.of(context).brightness == Brightness.dark;
-    final primaryTextColor = darkMode
-        ? AppColors.textPrimaryDark
-        : AppColors.textPrimaryLight;
-    final selected = ref.watch(paymentProvider.select((v) => v.method));
-    final scheme = ref.watch(paymentProvider.select((v) => v.selectedScheme))!;
-
-    return _FlowScaffold(
-      title: 'Select Payment',
-      onBack: onBack,
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          0,
-        ),
-        children: [
-          _CompactSchemeCard(scheme: scheme),
-          SizedBox(height: AppSpacing.lg),
-          Text(
-            'Recommended for You',
-            style: AppTypography.sectionTitleSM(color: primaryTextColor),
-          ),
-          SizedBox(height: AppSpacing.sm),
-          _PaymentTile(
-            method: PaymentMethod.upi,
-            selected: selected == PaymentMethod.upi,
-            icon: Icons.account_balance_wallet_outlined,
-            iconColor: const Color(0xFF377B44),
-            title: 'Pay using UPI',
-            subtitle: 'Instant payment using your UPI app',
-            highlighted: selected == PaymentMethod.upi,
-          ),
-          SizedBox(height: AppSpacing.md),
-          Text(
-            'Card',
-            style: AppTypography.sectionTitleSM(color: primaryTextColor),
-          ),
-          SizedBox(height: AppSpacing.sm),
-          _PaymentTile(
-            method: PaymentMethod.card,
-            selected: selected == PaymentMethod.card,
-            icon: Icons.credit_card_outlined,
-            iconColor: const Color(0xFFAF7608),
-            title: 'Debit/Credit Card',
-            subtitle: 'Pay using your saved debit card',
-            highlighted: selected == PaymentMethod.card,
-          ),
-          SizedBox(height: AppSpacing.md),
-          Text(
-            'Other Payment Options',
-            style: AppTypography.sectionTitleSM(color: primaryTextColor),
-          ),
-          SizedBox(height: AppSpacing.sm),
-          _PaymentTile(
-            method: PaymentMethod.netBanking,
-            selected: selected == PaymentMethod.netBanking,
-            icon: Icons.account_balance_outlined,
-            iconColor: const Color(0xFF2175B2),
-            title: 'Net Banking',
-            subtitle: 'Pay using net banking',
-            highlighted: selected == PaymentMethod.netBanking,
-          ),
-        ],
-      ),
       bottom: _PayBar(onPay: onPay),
     );
   }
 }
 
 class _ProcessingStep extends ConsumerWidget {
-  const _ProcessingStep({required this.onRetry, required this.onPayAgain});
+  const _ProcessingStep({
+    required this.onRetry,
+    required this.onPayAgain,
+    required this.onCheckStatus,
+  });
   final VoidCallback onRetry;
   final VoidCallback onPayAgain;
+  final VoidCallback onCheckStatus;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -829,8 +791,59 @@ class _ProcessingStep extends ConsumerWidget {
       );
     }
 
+    if (state.isPending) {
+      return _FlowScaffold(
+        title: 'Payment Pending',
+       onBack: () => context.pop(),
+        body: ListView(
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.xl,
+            AppSpacing.lg,
+            AppSpacing.lg,
+          ),
+          children: [
+            const SizedBox(height: 15),
+            const Center(
+              child: Icon(
+                Icons.hourglass_top_rounded,
+                color: Color(0xFFD5950B),
+                size: 72,
+              ),
+            ),
+            SizedBox(height: AppSpacing.xl),
+            Text(
+              'Your Payment Is Still Being Confirmed',
+              style: AppTypography.sectionTitleSM(color: primaryTextColor),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppSpacing.sm),
+            Text(
+              state.errorMessage ??
+                  'Please check the payment status again shortly.',
+              style: AppTypography.bodySmall(color: secondaryTextColor),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppSpacing.md),
+            Text(
+              'Do not make another payment while this one is pending.',
+              style: AppTypography.labelMedium(color: primaryTextColor),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppSpacing.xl),
+            if (scheme != null) _TransactionCard(scheme: scheme, state: state),
+          ],
+        ),
+        bottom: AppButton(
+          text: 'Check Status',
+          onPressed: onCheckStatus,
+          backgroundColor: AppColors.maroonDark,
+        ),
+      );
+    }
+
     return _FlowScaffold(
-      title: 'Processing Payment',
+      title: 'Checking Payment',
       onBack: () {},
       body: ListView(
         padding: EdgeInsets.fromLTRB(
@@ -865,13 +878,13 @@ class _ProcessingStep extends ConsumerWidget {
           ),
           SizedBox(height: AppSpacing.xl),
           Text(
-            'Your Payment Is Being Processed',
+            'Checking Your Payment Status',
             style: AppTypography.sectionTitleSM(color: primaryTextColor),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 5),
           Text(
-            'Please Wait While We Confirm Your Payment.\nThis Will Only Take A Few Seconds.',
+            'Please wait while we confirm your payment with the bank.',
             style: AppTypography.bodyXSmall(
               color: secondaryTextColor,
             ).copyWith(fontSize: 10),
@@ -1524,89 +1537,6 @@ class _NoteCard extends StatelessWidget {
   }
 }
 
-class _PaymentTile extends ConsumerWidget {
-  const _PaymentTile({
-    required this.method,
-    required this.selected,
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    this.highlighted = false,
-  });
-  final PaymentMethod method;
-  final bool selected;
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final bool highlighted;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final darkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor = darkMode
-        ? AppColors.backgroundDark
-        : AppColors.backgroundLight;
-    final primaryTextColor = darkMode
-        ? AppColors.textPrimaryDark
-        : AppColors.textPrimaryLight;
-    final secondaryTextColor = darkMode
-        ? AppColors.textSecondaryDark
-        : AppColors.textSecondaryLight;
-    final borderColor = darkMode ? AppColors.borderDark : AppColors.borderLight;
-    return InkWell(
-      onTap: () => ref.read(paymentProvider.notifier).selectMethod(method),
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(
-            color: highlighted ? const Color(0xFF75AC79) : borderColor,
-          ),
-          boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 4)],
-        ),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 20,
-              backgroundColor: iconColor.withValues(alpha: .12),
-              child: Icon(icon, color: iconColor),
-            ),
-            SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: AppTypography.labelMedium(color: primaryTextColor),
-                  ),
-                  Text(
-                    subtitle,
-                    style: AppTypography.bodyXSmall(
-                      color: secondaryTextColor,
-                    ).copyWith(fontSize: 10),
-                  ),
-                ],
-              ),
-            ),
-            Radio<PaymentMethod>(
-              value: method,
-              groupValue: ref.watch(paymentProvider.select((v) => v.method)),
-              onChanged: (v) {
-                if (v != null)
-                  ref.read(paymentProvider.notifier).selectMethod(v);
-              },
-              activeColor: const Color(0xFF28884B),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _PayBar extends ConsumerWidget {
   const _PayBar({required this.onPay});
   final VoidCallback onPay;
@@ -1614,10 +1544,9 @@ class _PayBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final amount = ref.watch(paymentProvider.select((v) => v.selectedAmount));
-    final isProcessing =
-        ref.watch(paymentProvider.select((v) => v.isProcessing)) ||
-        ref.watch(juspayPaymentProvider.select((v) => v.isLoading)) ||
-        ref.watch(profileProvider.select((v) => v.isLoading));
+    final isProcessing = ref.watch(
+      paymentProvider.select((v) => v.isProcessing),
+    );
 
     return Container(
       padding: const EdgeInsets.all(10),

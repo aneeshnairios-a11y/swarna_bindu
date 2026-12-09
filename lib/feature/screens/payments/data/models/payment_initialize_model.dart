@@ -2,42 +2,60 @@
 class PaymentInitializeModel {
   const PaymentInitializeModel({
     required this.transactionId,
-    required this.razorpayOrderId,
+    required this.orderId,
+    required this.hdfcOrderId,
     required this.amount,
     required this.gst,
     required this.convenienceFee,
     required this.totalPayable,
     required this.schemeName,
+    required this.sdkPayload,
   });
 
   final String transactionId;
-  final String? razorpayOrderId;
+  final String orderId;
+  final String hdfcOrderId;
   final num amount;
   final num gst;
   final num convenienceFee;
   final num totalPayable;
   final String schemeName;
+  final Map<String, dynamic> sdkPayload;
 
   factory PaymentInitializeModel.fromJson(Map<String, dynamic>? json) {
     if (json == null) {
-      return const PaymentInitializeModel(
-        transactionId: '',
-        razorpayOrderId: null,
-        amount: 0,
-        gst: 0,
-        convenienceFee: 0,
-        totalPayable: 0,
-        schemeName: '',
+      throw const FormatException('Missing payment initialization data.');
+    }
+
+    final transactionId = json['transactionId']?.toString().trim() ?? '';
+    final orderId =
+        json['orderId']?.toString().trim() ??
+        json['hdfcOrderId']?.toString().trim() ??
+        '';
+    final hdfcOrderId =
+        json['hdfcOrderId']?.toString().trim() ?? orderId;
+    final rawSdkPayload = json['sdkPayload'];
+    final totalPayable = json['totalPayable'];
+    if (transactionId.isEmpty ||
+        orderId.isEmpty ||
+        rawSdkPayload is! Map ||
+        totalPayable is! num ||
+        totalPayable <= 0) {
+      throw const FormatException(
+        'Payment initialization response is missing required HDFC payment data.',
       );
     }
+
     return PaymentInitializeModel(
-      transactionId: json['transactionId'] as String? ?? '',
-      razorpayOrderId: json['razorpayOrderId'] as String?,
+      transactionId: transactionId,
+      orderId: orderId,
+      hdfcOrderId: hdfcOrderId,
       amount: (json['amount'] as num?) ?? 0,
       gst: (json['gst'] as num?) ?? 0,
       convenienceFee: (json['convenienceFee'] as num?) ?? 0,
-      totalPayable: (json['totalPayable'] as num?) ?? 0,
+      totalPayable: totalPayable,
       schemeName: json['schemeName'] as String? ?? '',
+      sdkPayload: Map<String, dynamic>.from(rawSdkPayload),
     );
   }
 }

@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_dues_model.dart';
 import 'package:swarna_bindu/feature/screens/payments/presentation/viewmodels/payment_viewmodel.dart';
@@ -41,5 +42,41 @@ void main() {
         .copyWith(clearTestAmountOverride: true);
 
     expect(resetState.selectedAmount, 10);
+  });
+
+  test('payment status screen starts only after checkout returns', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final subscription = container.listen(paymentProvider, (_, _) {});
+    addTearDown(subscription.close);
+
+    final notifier = container.read(paymentProvider.notifier);
+    notifier.goTo(PaymentFlowStep.installment);
+    notifier.beginPayment();
+
+    var state = container.read(paymentProvider);
+    expect(state.step, PaymentFlowStep.installment);
+    expect(state.isProcessing, isTrue);
+
+    notifier.beginVerification();
+    state = container.read(paymentProvider);
+    expect(state.step, PaymentFlowStep.processing);
+    expect(state.isProcessing, isTrue);
+  });
+
+  test('canceling checkout returns to the installment summary', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final subscription = container.listen(paymentProvider, (_, _) {});
+    addTearDown(subscription.close);
+
+    final notifier = container.read(paymentProvider.notifier);
+    notifier.goTo(PaymentFlowStep.installment);
+    notifier.beginPayment();
+    notifier.cancelPayment();
+
+    final state = container.read(paymentProvider);
+    expect(state.step, PaymentFlowStep.installment);
+    expect(state.status, PaymentStatus.idle);
   });
 }

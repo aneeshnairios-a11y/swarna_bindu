@@ -150,5 +150,6 @@ class _ReceiptCard extends StatelessWidget {
     PaymentMethod.upi => 'UPI',
     PaymentMethod.card => 'Card',
     PaymentMethod.netBanking => 'Net banking',
+    PaymentMethod.other => 'HDFC SmartGateway',
   };
 }
