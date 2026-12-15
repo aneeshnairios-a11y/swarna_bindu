@@ -19,17 +19,24 @@ class ApiClient {
   Future<ApiResult<T>> get<T>(
     String path, {
     Map<String, dynamic>? queryParameters,
+    bool preserveResponseEnvelope = false,
     required T Function(dynamic json) parser,
   }) => _request(
     () => _dio.get(path, queryParameters: queryParameters),
     parser,
+    preserveResponseEnvelope: preserveResponseEnvelope,
   );
 
   Future<ApiResult<T>> post<T>(
     String path, {
     dynamic data,
+    bool preserveResponseEnvelope = false,
     required T Function(dynamic json) parser,
-  }) => _request(() => _dio.post(path, data: data), parser);
+  }) => _request(
+    () => _dio.post(path, data: data),
+    parser,
+    preserveResponseEnvelope: preserveResponseEnvelope,
+  );
 
   Future<ApiResult<T>> patch<T>(
     String path, {
@@ -73,8 +80,9 @@ class ApiClient {
 
   Future<ApiResult<T>> _request<T>(
     Future<Response> Function() call,
-    T Function(dynamic json) parser,
-  ) async {
+    T Function(dynamic json) parser, {
+    bool preserveResponseEnvelope = false,
+  }) async {
     if (!await _networkInfo.isConnected) {
       return const ApiFailure(NoInternetApiException());
     }
@@ -85,7 +93,10 @@ class ApiClient {
       // Unwrap the standard { success, message, data } envelope when
       // present; fall back to the raw body for endpoints that don't use it
       // (e.g. the download() case above, which passes the saved path).
-      final payload = (body is Map<String, dynamic> && body.containsKey('data')) ? body['data'] : body;
+      final hasEnvelope = body is Map<String, dynamic> && body.containsKey('data');
+      final payload = hasEnvelope && !preserveResponseEnvelope
+          ? body['data']
+          : body;
       return ApiSuccess(parser(payload));
     } on DioException catch (e) {
       return ApiFailure(ApiException.fromDioException(e));

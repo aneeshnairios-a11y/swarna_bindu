@@ -62,6 +62,8 @@ abstract class ApiEndpoints {
   static const String paymentHistory = '/payments/history';
   static const String paymentInitialize = '/payments/initialize';
   static const String paymentVerify = '/payments/verify';
+  static String paymentStatus(String identifier) =>
+      '/payments/status/${Uri.encodeComponent(identifier)}';
   static String paymentReceipt(String transactionId) => '/payments/receipt/$transactionId';
   static String paymentReceiptDownload(String transactionId) =>
       '/payments/receipt/$transactionId/download';

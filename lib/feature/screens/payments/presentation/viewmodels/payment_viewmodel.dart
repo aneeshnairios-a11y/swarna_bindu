@@ -241,7 +241,6 @@ class PaymentNotifier extends Notifier<PaymentState> {
   void beginVerification() {
     state = state.copyWith(
       status: PaymentStatus.processing,
-      step: PaymentFlowStep.processing,
       clearError: true,
     );
   }
@@ -249,6 +248,7 @@ class PaymentNotifier extends Notifier<PaymentState> {
   void setPending({String? message}) {
     state = state.copyWith(
       status: PaymentStatus.pending,
+      step: PaymentFlowStep.processing,
       errorMessage: message,
     );
   }

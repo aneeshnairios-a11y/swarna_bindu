@@ -44,25 +44,33 @@ void main() {
     expect(resetState.selectedAmount, 10);
   });
 
-  test('payment status screen starts only after checkout returns', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final subscription = container.listen(paymentProvider, (_, _) {});
-    addTearDown(subscription.close);
+  test(
+    'pending status screen starts only after verification confirms pending',
+    () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final subscription = container.listen(paymentProvider, (_, _) {});
+      addTearDown(subscription.close);
 
-    final notifier = container.read(paymentProvider.notifier);
-    notifier.goTo(PaymentFlowStep.installment);
-    notifier.beginPayment();
+      final notifier = container.read(paymentProvider.notifier);
+      notifier.goTo(PaymentFlowStep.installment);
+      notifier.beginPayment();
 
-    var state = container.read(paymentProvider);
-    expect(state.step, PaymentFlowStep.installment);
-    expect(state.isProcessing, isTrue);
+      var state = container.read(paymentProvider);
+      expect(state.step, PaymentFlowStep.installment);
+      expect(state.isProcessing, isTrue);
 
-    notifier.beginVerification();
-    state = container.read(paymentProvider);
-    expect(state.step, PaymentFlowStep.processing);
-    expect(state.isProcessing, isTrue);
-  });
+      notifier.beginVerification();
+      state = container.read(paymentProvider);
+      expect(state.step, PaymentFlowStep.installment);
+      expect(state.isProcessing, isTrue);
+
+      notifier.setPending(message: 'Still confirming');
+      state = container.read(paymentProvider);
+      expect(state.step, PaymentFlowStep.processing);
+      expect(state.isPending, isTrue);
+    },
+  );
 
   test('canceling checkout returns to the installment summary', () {
     final container = ProviderContainer();

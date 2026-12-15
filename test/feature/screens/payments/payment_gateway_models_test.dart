@@ -35,15 +35,16 @@ void main() {
   });
 
   group('PaymentVerifyModel', () {
-    test('parses a server-verified successful payment', () {
+    test('parses a server-verified charged payment', () {
       final result = PaymentVerifyModel.fromJson({
+        'success': true,
         'payment': {
           'transactionId': 'txn-123',
           'invoiceNo': 'INV-123',
           'orderId': 'ord-123',
           'amountPaid': 5000,
           'goldGained': 0.714,
-          'status': 'SUCCESSFUL',
+          'status': 'CHARGED',
           'gatewayStatus': 'CHARGED',
         },
         'userScheme': {
@@ -51,24 +52,29 @@ void main() {
           'goldAccumulated': 0.714,
           'totalPaid': 5000,
         },
+        'alreadyProcessed': true,
       });
 
       expect(result.isSuccessful, isTrue);
       expect(result.payment?.transactionId, 'txn-123');
       expect(result.userScheme?.goldAccumulated, 0.714);
+      expect(result.alreadyProcessed, isTrue);
     });
 
     test('parses pending and failed verification responses', () {
       final pending = PaymentVerifyModel.fromJson({
-        'transactionId': 'txn-123',
-        'orderId': 'ord-123',
-        'status': 'PENDING',
-        'gatewayStatus': 'PENDING_VBV',
+        'success': false,
+        'errorCode': 'PAYMENT_PENDING',
+        'data': {
+          'transactionId': 'txn-123',
+          'orderId': 'ord-123',
+          'gatewayStatus': 'PENDING_VBV',
+        },
       });
       final failed = PaymentVerifyModel.fromJson({
         'transactionId': 'txn-123',
         'orderId': 'ord-123',
-        'status': 'FAILED',
+        'errorCode': 'PAYMENT_FAILED',
         'gatewayStatus': 'AUTHENTICATION_FAILED',
       });
 

@@ -92,6 +92,7 @@ class PaymentVerifyModel {
     required this.transactionId,
     required this.orderId,
     required this.gatewayStatus,
+    this.alreadyProcessed = false,
     this.payment,
     this.userScheme,
   });
@@ -100,6 +101,7 @@ class PaymentVerifyModel {
   final String transactionId;
   final String orderId;
   final String? gatewayStatus;
+  final bool alreadyProcessed;
   final PaymentDetailModel? payment;
   final VerifyUserSchemeModel? userScheme;
 
@@ -108,45 +110,87 @@ class PaymentVerifyModel {
       throw const FormatException('Missing payment verification data.');
     }
 
-    final rawPayment = json['payment'];
+    final rawData = json['data'];
+    final payload = rawData is Map<String, dynamic>
+        ? <String, dynamic>{...json, ...rawData}
+        : json;
+    final errorCode = payload['errorCode']?.toString().toUpperCase() ?? '';
+    final rawPayment = payload['payment'];
     final paymentJson = rawPayment is Map<String, dynamic> ? rawPayment : null;
-    final status =
-        (paymentJson?['status'] ?? json['status'] ?? '').toString().toUpperCase();
-    final rawUserScheme = json['userScheme'];
+    final rawUserScheme = payload['userScheme'];
     final userSchemeJson =
         rawUserScheme is Map<String, dynamic> ? rawUserScheme : null;
+    final rawStatus =
+        (paymentJson?['status'] ??
+                payload['status'] ??
+                paymentJson?['gatewayStatus'] ??
+                payload['gatewayStatus'] ??
+                '')
+            .toString()
+            .toUpperCase();
+    final isSuccessfulStatus =
+        rawStatus == 'SUCCESSFUL' || rawStatus == 'CHARGED';
+    final isSuccessful =
+        isSuccessfulStatus ||
+        (payload['success'] == true &&
+            paymentJson != null &&
+            userSchemeJson != null);
 
-    if (status == 'SUCCESSFUL') {
+    if (isSuccessful) {
       if (paymentJson == null || userSchemeJson == null) {
         throw const FormatException(
           'Successful verification response is incomplete.',
         );
       }
       final payment = PaymentDetailModel.fromJson(paymentJson);
-      if (payment.status.toUpperCase() != 'SUCCESSFUL') {
+      if (payment.status.toUpperCase() != 'SUCCESSFUL' &&
+          payment.status.toUpperCase() != 'CHARGED') {
         throw const FormatException(
           'Verified payment status does not match the response.',
         );
       }
       return PaymentVerifyModel(
-        status: status,
+        status: 'SUCCESSFUL',
         transactionId: payment.transactionId,
         orderId: payment.orderId ?? '',
         gatewayStatus: payment.gatewayStatus,
+        alreadyProcessed: payload['alreadyProcessed'] == true,
         payment: payment,
         userScheme: VerifyUserSchemeModel.fromJson(userSchemeJson),
       );
     }
 
-    if (status != 'PENDING' && status != 'FAILED') {
-      throw FormatException('Unsupported payment status: $status');
+    final pendingStatuses = {
+      'NEW',
+      'PENDING',
+      'PENDING_VBV',
+      'AUTHORIZING',
+      'STARTED',
+    };
+    final isPending =
+        errorCode == 'PAYMENT_PENDING' || pendingStatuses.contains(rawStatus);
+    final isFailed =
+        errorCode == 'PAYMENT_FAILED' ||
+        errorCode == 'PAYMENT_TAMPERED' ||
+        rawStatus == 'FAILED';
+    if (!isPending && !isFailed) {
+      throw FormatException('Unsupported payment status: $rawStatus');
     }
 
     return PaymentVerifyModel(
-      status: status,
-      transactionId: json['transactionId']?.toString() ?? '',
-      orderId: json['orderId']?.toString() ?? '',
-      gatewayStatus: json['gatewayStatus']?.toString(),
+      status: isPending ? 'PENDING' : 'FAILED',
+      transactionId:
+          paymentJson?['transactionId']?.toString() ??
+          payload['transactionId']?.toString() ??
+          '',
+      orderId:
+          paymentJson?['orderId']?.toString() ??
+          payload['orderId']?.toString() ??
+          '',
+      gatewayStatus:
+          paymentJson?['gatewayStatus']?.toString() ??
+          payload['gatewayStatus']?.toString(),
+      alreadyProcessed: payload['alreadyProcessed'] == true,
     );
   }
 

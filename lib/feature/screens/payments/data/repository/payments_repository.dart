@@ -59,12 +59,23 @@ class PaymentsRepository {
   }
 
   Future<ApiResult<PaymentVerifyModel>> verifyPayment({
-    required String transactionId,
+    required String orderId,
   }) {
     return _apiClient.post<PaymentVerifyModel>(
       ApiEndpoints.paymentVerify,
-      data: {'transactionId': transactionId},
-      parser: (json) => PaymentVerifyModel.fromJson(json as Map<String, dynamic>?),
+      data: {'orderId': orderId},
+      preserveResponseEnvelope: true,
+      parser: (json) =>
+          PaymentVerifyModel.fromJson(json as Map<String, dynamic>?),
+    );
+  }
+
+  Future<ApiResult<PaymentVerifyModel>> getPaymentStatus(String identifier) {
+    return _apiClient.get<PaymentVerifyModel>(
+      ApiEndpoints.paymentStatus(identifier),
+      preserveResponseEnvelope: true,
+      parser: (json) =>
+          PaymentVerifyModel.fromJson(json as Map<String, dynamic>?),
     );
   }
 

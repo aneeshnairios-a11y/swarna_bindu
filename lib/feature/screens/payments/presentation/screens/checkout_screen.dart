@@ -12,10 +12,8 @@ import 'package:swarna_bindu/core/theme/app_spacing.dart';
 import 'package:swarna_bindu/core/theme/app_typography.dart';
 import 'package:swarna_bindu/feature/global_widgets/common_button.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_initialize_model.dart';
-import 'package:swarna_bindu/feature/screens/payments/data/models/payment_verify_model.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/repository/payments_repository.dart';
 import 'package:swarna_bindu/feature/screens/payments/presentation/screens/hypercheckout_payment_screen.dart';
-import 'package:swarna_bindu/feature/screens/payments/presentation/screens/payment_success_screen.dart';
 import '../../data/models/payment_dues_model.dart';
 import '../viewmodels/payment_viewmodel.dart';
 
@@ -114,7 +112,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return;
     }
 
-    await _verifyPayment(initialization!.transactionId, pollPending: true);
+    await _verifyPayment(initialization!.orderId, pollPending: true);
   }
 
   void _showPaymentMessage(String message) {
@@ -124,8 +122,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   Future<void> _verifyPayment(
-    String transactionId, {
+    String identifier, {
     required bool pollPending,
+    bool useStatusEndpoint = false,
   }) async {
     if (_isCheckingPayment) return;
     _isCheckingPayment = true;
@@ -134,11 +133,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final notifier = ref.read(paymentProvider.notifier);
       notifier.beginVerification();
       final deadline = DateTime.now().add(const Duration(seconds: 90));
+      var isInitialCheck = !useStatusEndpoint;
+      final repository = ref.read(paymentsRepositoryProvider);
 
       while (true) {
-        final result = await ref
-            .read(paymentsRepositoryProvider)
-            .verifyPayment(transactionId: transactionId);
+        final result = isInitialCheck
+            ? await repository.verifyPayment(orderId: identifier)
+            : await repository.getPaymentStatus(identifier);
+        isInitialCheck = false;
         if (!mounted) return;
 
         var isPending = false;
@@ -148,7 +150,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           success: (verification) {
             if (verification.isSuccessful) {
               notifier.setVerified(verification);
-              _showSuccessfulPayment(verification);
               isTerminal = true;
             } else if (verification.isFailed) {
               notifier.setFailure('Payment failed. Please try again.');
@@ -162,9 +163,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             }
           },
           failure: (error) {
-            if (error.errorCode == 'PAYMENT_FAILED') {
+            if (error.errorCode == 'PAYMENT_FAILED' ||
+                error.errorCode == 'PAYMENT_TAMPERED') {
               notifier.setFailure(error.message);
               isTerminal = true;
+            } else if (error.errorCode == 'PAYMENT_PENDING') {
+              notifier.setPending(message: error.message);
+              isPending = true;
             } else {
               notifier.setPending(
                 message:
@@ -190,39 +195,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
-  void _showSuccessfulPayment(PaymentVerifyModel verification) {
-    final payment = verification.payment;
-    if (payment == null) return;
-
-    final paymentMethod = payment.paymentMethod.toLowerCase();
-    final method = paymentMethod.contains('upi')
-        ? PaymentMethod.upi
-        : paymentMethod.contains('card') ||
-              paymentMethod.contains('visa') ||
-              paymentMethod.contains('mastercard')
-        ? PaymentMethod.card
-        : paymentMethod.contains('net') || paymentMethod.contains('nb_')
-        ? PaymentMethod.netBanking
-        : PaymentMethod.other;
-
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => PaymentSuccessScreen(
-          receipt: PaymentReceipt(
-            enrollmentId: widget.enrollmentId,
-            amount: payment.amountPaid.toDouble(),
-            transactionId: payment.transactionId,
-            method: method,
-          ),
-        ),
-      ),
-    );
-  }
-
   void _checkPaymentStatus() {
-    final transactionId = ref.read(paymentProvider).transactionId;
-    if (transactionId != null && transactionId.isNotEmpty) {
-      _verifyPayment(transactionId, pollPending: false);
+    final state = ref.read(paymentProvider);
+    final identifier = state.initializeResult?.orderId ?? state.transactionId;
+    if (identifier != null && identifier.isNotEmpty) {
+      _verifyPayment(
+        identifier,
+        pollPending: false,
+        useStatusEndpoint: true,
+      );
     }
   }
 
@@ -1664,6 +1645,16 @@ class _TransactionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final darkMode = Theme.of(context).brightness == Brightness.dark;
+    final backgroundColor = darkMode
+        ? AppColors.backgroundDark
+        : AppColors.backgroundLight;
+    final primaryTextColor = darkMode
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+    final secondaryTextColor = darkMode
+        ? AppColors.textSecondaryDark
+        : AppColors.textSecondaryLight;
     final payment = state.verifyResult?.payment;
     final txnId = payment?.transactionId ?? state.transactionId ?? '—';
     final method = payment?.paymentMethod ?? state.method.apiLabel;
@@ -1673,7 +1664,7 @@ class _TransactionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: backgroundColor,
         borderRadius: BorderRadius.circular(10),
         boxShadow: const [BoxShadow(color: Color(0x18000000), blurRadius: 7)],
       ),
@@ -1682,7 +1673,7 @@ class _TransactionCard extends StatelessWidget {
         children: [
           Text(
             'Transaction Summary',
-            style: AppTypography.sectionTitleSM(color: Colors.black),
+            style: AppTypography.sectionTitleSM(color: primaryTextColor),
           ),
           SizedBox(height: AppSpacing.sm),
           Row(
@@ -1695,7 +1686,7 @@ class _TransactionCard extends StatelessWidget {
                   children: [
                     Text(
                       scheme.schemeName,
-                      style: AppTypography.labelMedium(color: Colors.black),
+                      style: AppTypography.labelMedium(color: primaryTextColor),
                     ),
                     _StatusBadge(status: scheme.status),
                   ],
@@ -1705,24 +1696,21 @@ class _TransactionCard extends StatelessWidget {
           ),
           SizedBox(height: AppSpacing.sm),
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: _Meta(
-                  label: 'Installment Type',
-                  value: switch (state.installmentType) {
-                    InstallmentType.currentMonth => 'Current Month',
-                    InstallmentType.pendingDues => 'Pending Dues',
-                    InstallmentType.advancePayment => 'Advance',
-                  },
-                ),
+              _Meta(
+                label: 'Installment Type',
+                value: switch (state.installmentType) {
+                  InstallmentType.currentMonth => 'Current Month',
+                  InstallmentType.pendingDues => 'Pending Dues',
+                  InstallmentType.advancePayment => 'Advance',
+                },
               ),
-              Container(width: 1, height: 24, color: AppColors.borderLight),
-              SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: _Meta(
-                  label: 'Amount',
-                  value: AppFormatters.currencyDecimal(amount),
-                ),
+              // Container(width: 1, height: 24, color: AppColors.borderLight),
+              // SizedBox(width: AppSpacing.sm),
+              _Meta(
+                label: 'Amount',
+                value: AppFormatters.currencyDecimal(amount),
               ),
             ],
           ),
@@ -1744,7 +1732,15 @@ class _TransactionRow extends StatelessWidget {
   final String label;
   final String value;
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+      final darkMode = Theme.of(context).brightness == Brightness.dark;
+    final primaryTextColor = darkMode
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+    final secondaryTextColor = darkMode
+        ? AppColors.textSecondaryDark
+        : AppColors.textSecondaryLight;
+    return Padding(
     padding: const EdgeInsets.only(bottom: 6),
     child: Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1752,18 +1748,19 @@ class _TransactionRow extends StatelessWidget {
         Text(
           label,
           style: AppTypography.bodyXSmall(
-            color: AppColors.mutedGray,
+            color:  secondaryTextColor,
           ).copyWith(fontSize: 10),
         ),
         Text(
           value,
           style: AppTypography.bodyXSmall(
-            color: Colors.black,
+            color: primaryTextColor,
           ).copyWith(fontSize: 10, fontWeight: FontWeight.w600),
         ),
       ],
     ),
   );
+  }
 }
 
 class _SecureProcessingCard extends StatelessWidget {
