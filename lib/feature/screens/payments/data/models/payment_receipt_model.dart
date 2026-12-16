@@ -11,7 +11,8 @@ class PaymentReceiptModel {
     required this.totalPaid,
     required this.transactionId,
     required this.invoiceNo,
-    required this.razorpayOrderId,
+    required this.orderId,
+    required this.hdfcOrderId,
     required this.paymentMethod,
   });
 
@@ -25,8 +26,11 @@ class PaymentReceiptModel {
   final num totalPaid;
   final String transactionId;
   final String? invoiceNo;
-  final String? razorpayOrderId;
+  final String? orderId;
+  final String? hdfcOrderId;
   final String paymentMethod;
+
+  String? get effectiveOrderId => hdfcOrderId ?? orderId;
 
   DateTime? get paidAtDateTime {
     final raw = paidAt;
@@ -53,7 +57,9 @@ class PaymentReceiptModel {
 
   /// Receives `data` (i.e. `{ "receipt": { ... } }`).
   factory PaymentReceiptModel.fromJson(Map<String, dynamic>? json) {
-    final r = (json?['receipt'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
+    final r =
+        (json?['receipt'] as Map<String, dynamic>?) ??
+        const <String, dynamic>{};
     return PaymentReceiptModel(
       schemeName: r['schemeName'] as String? ?? '',
       schemeStatus: r['schemeStatus'] as String? ?? '',
@@ -65,8 +71,14 @@ class PaymentReceiptModel {
       totalPaid: (r['totalPaid'] as num?) ?? 0,
       transactionId: r['transactionId'] as String? ?? '',
       invoiceNo: r['invoiceNo'] as String?,
-      razorpayOrderId: r['razorpayOrderId'] as String?,
+      orderId: _optionalString(r['orderId']),
+      hdfcOrderId: _optionalString(r['hdfcOrderId']),
       paymentMethod: r['paymentMethod'] as String? ?? '',
     );
+  }
+
+  static String? _optionalString(dynamic value) {
+    final result = value?.toString().trim();
+    return result == null || result.isEmpty ? null : result;
   }
 }

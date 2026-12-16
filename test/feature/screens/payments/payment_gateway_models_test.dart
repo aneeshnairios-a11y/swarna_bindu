@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_initialize_model.dart';
+import 'package:swarna_bindu/feature/screens/payments/data/models/payment_receipt_model.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_verify_model.dart';
 
 void main() {
@@ -31,6 +32,23 @@ void main() {
         }),
         throwsFormatException,
       );
+    });
+  });
+
+  group('PaymentReceiptModel', () {
+    test('prefers HDFC order ID and falls back to order ID', () {
+      final hdfcResult = PaymentReceiptModel.fromJson({
+        'receipt': {
+          'orderId': 'ORD-123',
+          'hdfcOrderId': 'HDFC-123',
+        },
+      });
+      final fallbackResult = PaymentReceiptModel.fromJson({
+        'receipt': {'orderId': 'ORD-456'},
+      });
+
+      expect(hdfcResult.effectiveOrderId, 'HDFC-123');
+      expect(fallbackResult.effectiveOrderId, 'ORD-456');
     });
   });
 

@@ -315,8 +315,8 @@ class _ReceiptCard extends StatelessWidget {
           _DetailRow(label: 'Invoice No', value: receipt.invoiceNo ?? '—'),
           const SizedBox(height: 8),
           _DetailRow(
-            label: 'Razorpay order id',
-            value: receipt.razorpayOrderId ?? '—',
+            label: 'HDFC Order ID',
+            value: receipt.effectiveOrderId ?? '—',
           ),
           const SizedBox(height: 8),
           _DetailRow(label: 'Payment Method', value: receipt.paymentMethod),
@@ -451,11 +451,13 @@ class _ActionTile extends StatelessWidget {
         ? AppColors.surfaceDark
         : AppColors.surfaceLight;
     final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
-    final accentColor = isDark ? AppColors.primaryGold : AppColors.maroonPrimary;
+    final accentColor = isDark
+        ? AppColors.primaryGold
+        : AppColors.maroonPrimary;
     final primaryTextColor = isDark
         ? AppColors.textPrimaryDark
         : AppColors.textPrimaryLight;
-        final secondaryTextColor = isDark
+    final secondaryTextColor = isDark
         ? AppColors.textSecondaryDark
         : AppColors.textSecondaryLight;
     return Opacity(
@@ -482,7 +484,7 @@ class _ActionTile extends StatelessWidget {
                   radius: 16,
                   backgroundColor: const Color(0xFFF3E7EA),
                   child: loading
-                      ?  SizedBox(
+                      ? SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(
