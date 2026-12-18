@@ -144,7 +144,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 icon: Icons.qr_code_scanner_rounded,
                 color: AppColors.successGreen,
                 onTap: () {
-                  // TODO(Payments): navigate to payment for the due scheme.
+                  final scheme = state.firstPayableScheme;
+                  if (scheme == null) {
+                    context.push(RouteName.schemes);
+                  } else {
+                    context.push(RouteName.paymentPath(scheme.userSchemeId));
+                  }
                 },
               ),
               QuickAction(

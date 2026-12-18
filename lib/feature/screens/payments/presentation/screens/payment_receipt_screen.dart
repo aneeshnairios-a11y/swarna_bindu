@@ -315,7 +315,7 @@ class _ReceiptCard extends StatelessWidget {
           _DetailRow(label: 'Invoice No', value: receipt.invoiceNo ?? '—'),
           const SizedBox(height: 8),
           _DetailRow(
-            label: 'HDFC Order ID',
+            label: 'Order ID',
             value: receipt.effectiveOrderId ?? '—',
           ),
           const SizedBox(height: 8),

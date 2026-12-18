@@ -6,6 +6,13 @@ abstract class EnvConfig {
   /// Flip this (or wire to `--dart-define=ENV=prod`) per build flavor.
   static const AppEnvironment current = AppEnvironment.dev;
 
+  /// Enable only for HDFC UAT builds with
+  /// `--dart-define=HDFC_UAT_AMOUNT_OVERRIDE=true`.
+  static const bool hdfcUatAmountOverrideEnabled = bool.fromEnvironment(
+    'HDFC_UAT_AMOUNT_OVERRIDE',
+    defaultValue: false,
+  );
+
   static const Map<AppEnvironment, String> _baseUrls = {
     AppEnvironment.dev: 'https://scheme.bindujewellery.com/api/v1',
     AppEnvironment.staging: 'https://scheme.bindujewellery.com/api/v1',

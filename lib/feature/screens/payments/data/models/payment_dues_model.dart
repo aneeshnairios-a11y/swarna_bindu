@@ -28,6 +28,8 @@ class DueSchemeModel {
   final bool isMatured;
 
   bool get hasPendingDues => pendingDuesCount > 0;
+  bool get isPayable =>
+      !isMatured && {'ACTIVE', 'OVERDUE'}.contains(status.toUpperCase());
 
   /// Not provided by the API — advance payment is always 3 months of the
   /// scheme's monthly investment, computed client-side.

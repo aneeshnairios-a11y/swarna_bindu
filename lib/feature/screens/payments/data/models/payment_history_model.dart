@@ -8,6 +8,8 @@ class PaymentHistoryItemModel {
     required this.paidAt,
     required this.status,
     required this.installmentType,
+    this.orderId,
+    this.hdfcOrderId,
   });
 
   final String transactionId;
@@ -17,6 +19,10 @@ class PaymentHistoryItemModel {
   final String? paidAt;
   final String status;
   final String installmentType;
+  final String? orderId;
+  final String? hdfcOrderId;
+
+  String? get effectiveOrderId => hdfcOrderId ?? orderId;
 
   DateTime? get paidAtDateTime => paidAt == null ? null : DateTime.tryParse(paidAt!);
 
@@ -29,7 +35,14 @@ class PaymentHistoryItemModel {
       paidAt: json['paidAt'] as String?,
       status: json['status'] as String? ?? '',
       installmentType: json['installmentType'] as String? ?? '',
+      orderId: _optionalString(json['orderId']),
+      hdfcOrderId: _optionalString(json['hdfcOrderId']),
     );
+  }
+
+  static String? _optionalString(dynamic value) {
+    final result = value?.toString().trim();
+    return result == null || result.isEmpty ? null : result;
   }
 }
 

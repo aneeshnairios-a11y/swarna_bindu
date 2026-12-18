@@ -29,11 +29,10 @@ class PaymentInitializeModel {
 
     final transactionId = json['transactionId']?.toString().trim() ?? '';
     final orderId =
-        json['orderId']?.toString().trim() ??
-        json['hdfcOrderId']?.toString().trim() ??
+        _optionalString(json['hdfcOrderId']) ??
+        _optionalString(json['orderId']) ??
         '';
-    final hdfcOrderId =
-        json['hdfcOrderId']?.toString().trim() ?? orderId;
+    final hdfcOrderId = orderId;
     final rawSdkPayload = json['sdkPayload'];
     final totalPayable = json['totalPayable'];
     if (transactionId.isEmpty ||
@@ -57,5 +56,10 @@ class PaymentInitializeModel {
       schemeName: json['schemeName'] as String? ?? '',
       sdkPayload: Map<String, dynamic>.from(rawSdkPayload),
     );
+  }
+
+  static String? _optionalString(dynamic value) {
+    final result = value?.toString().trim();
+    return result == null || result.isEmpty ? null : result;
   }
 }

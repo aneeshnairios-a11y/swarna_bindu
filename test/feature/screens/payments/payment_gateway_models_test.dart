@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_initialize_model.dart';
+import 'package:swarna_bindu/feature/screens/payments/data/models/payment_history_model.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_receipt_model.dart';
 import 'package:swarna_bindu/feature/screens/payments/data/models/payment_verify_model.dart';
 
@@ -50,6 +51,16 @@ void main() {
       expect(hdfcResult.effectiveOrderId, 'HDFC-123');
       expect(fallbackResult.effectiveOrderId, 'ORD-456');
     });
+
+    test('parses the HDFC order ID from payment history', () {
+      final result = PaymentHistoryItemModel.fromJson({
+        'transactionId': 'txn-123',
+        'orderId': 'ORD-123',
+        'hdfcOrderId': 'HDFC-123',
+      });
+
+      expect(result.effectiveOrderId, 'HDFC-123');
+    });
   });
 
   group('PaymentVerifyModel', () {
@@ -60,6 +71,7 @@ void main() {
           'transactionId': 'txn-123',
           'invoiceNo': 'INV-123',
           'orderId': 'ord-123',
+          'hdfcOrderId': 'hdfc-123',
           'amountPaid': 5000,
           'goldGained': 0.714,
           'status': 'CHARGED',
@@ -75,6 +87,7 @@ void main() {
 
       expect(result.isSuccessful, isTrue);
       expect(result.payment?.transactionId, 'txn-123');
+      expect(result.payment?.effectiveOrderId, 'hdfc-123');
       expect(result.userScheme?.goldAccumulated, 0.714);
       expect(result.alreadyProcessed, isTrue);
     });

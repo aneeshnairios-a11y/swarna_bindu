@@ -3,6 +3,7 @@ class PaymentDetailModel {
     required this.transactionId,
     required this.invoiceNo,
     required this.orderId,
+    this.hdfcOrderId,
     required this.amountPaid,
     required this.goldGained,
     required this.paidAt,
@@ -14,6 +15,7 @@ class PaymentDetailModel {
   final String transactionId;
   final String? invoiceNo;
   final String? orderId;
+  final String? hdfcOrderId;
   final num amountPaid;
   final num goldGained;
   final String? paidAt;
@@ -21,7 +23,10 @@ class PaymentDetailModel {
   final String status;
   final String? gatewayStatus;
 
-  DateTime? get paidAtDateTime => paidAt == null ? null : DateTime.tryParse(paidAt!);
+  String? get effectiveOrderId => hdfcOrderId ?? orderId;
+
+  DateTime? get paidAtDateTime =>
+      paidAt == null ? null : DateTime.tryParse(paidAt!);
 
   factory PaymentDetailModel.fromJson(Map<String, dynamic> json) {
     final transactionId = json['transactionId']?.toString().trim() ?? '';
@@ -39,7 +44,8 @@ class PaymentDetailModel {
     return PaymentDetailModel(
       transactionId: transactionId,
       invoiceNo: json['invoiceNo'] as String?,
-      orderId: json['orderId'] as String?,
+      orderId: _optionalString(json['orderId']),
+      hdfcOrderId: _optionalString(json['hdfcOrderId']),
       amountPaid: amountPaid,
       goldGained: (json['goldGained'] as num?) ?? 0,
       paidAt: json['paidAt'] as String?,
@@ -47,6 +53,11 @@ class PaymentDetailModel {
       status: status,
       gatewayStatus: json['gatewayStatus'] as String?,
     );
+  }
+
+  static String? _optionalString(dynamic value) {
+    final result = value?.toString().trim();
+    return result == null || result.isEmpty ? null : result;
   }
 }
 

@@ -138,6 +138,10 @@ class _ReceiptCard extends StatelessWidget {
           Divider(height: AppSpacing.xl),
           _row('Payment method', _methodLabel(receipt.method)),
           SizedBox(height: AppSpacing.md),
+          if (receipt.effectiveOrderId case final orderId?) ...[
+            _row('Order ID', orderId),
+            SizedBox(height: AppSpacing.md),
+          ],
           _row('Transaction ID', receipt.transactionId),
           SizedBox(height: AppSpacing.md),
           _row('Paid on', AppFormatters.dateTime(DateTime.now())),

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:swarna_bindu/core/constants/image_string/image_strings.dart';
 import 'package:swarna_bindu/core/formatter/app_formatters.dart';
+import 'package:swarna_bindu/core/network/api_endpoints.dart';
 import 'package:swarna_bindu/core/theme/app_colors.dart';
 import 'package:swarna_bindu/core/theme/app_spacing.dart';
 import 'package:swarna_bindu/core/theme/app_typography.dart';
@@ -410,7 +411,9 @@ class _SchemeStep extends ConsumerWidget {
     final primaryTextColor = darkMode
         ? AppColors.textPrimaryDark
         : AppColors.textPrimaryLight;
-    final scheme = ref.watch(paymentProvider.select((s) => s.selectedScheme))!;
+    final state = ref.watch(paymentProvider);
+    final scheme = state.selectedScheme!;
+    final schemes = state.dues!.schemes.where((item) => item.isPayable);
     return _FlowScaffold(
       title: 'Select Scheme',
       onBack: onBack,
@@ -425,13 +428,25 @@ class _SchemeStep extends ConsumerWidget {
           _DueStrip(scheme: scheme),
           SizedBox(height: AppSpacing.lg),
           Text(
-            'Your Active Schemes',
+            'Your Active & Overdue Schemes',
             style: AppTypography.sectionTitleSM(color: primaryTextColor),
           ),
           SizedBox(height: AppSpacing.sm),
-          _DetailedSchemeCard(scheme: scheme, selected: true),
+          ...schemes.map(
+            (item) => Padding(
+              padding: EdgeInsets.only(bottom: AppSpacing.sm),
+              child: _DetailedSchemeCard(
+                scheme: item,
+                selected: item.userSchemeId == state.userSchemeId,
+                onTap: () => ref
+                    .read(paymentProvider.notifier)
+                    .selectScheme(item.userSchemeId),
+              ),
+            ),
+          ),
           SizedBox(height: AppSpacing.lg),
-          _TestAmountSelector(schemeAmount: scheme.nextDueAmount),
+          if (EnvConfig.hdfcUatAmountOverrideEnabled)
+            _TestAmountSelector(schemeAmount: scheme.monthlyInvestment),
         ],
       ),
       bottom: AppButton(
@@ -630,10 +645,14 @@ class _InstallmentStep extends ConsumerWidget {
     final selected = ref.watch(
       paymentProvider.select((v) => v.installmentType),
     );
-    final testAmountOverride = ref.watch(
-      paymentProvider.select((v) => v.testAmountOverride),
-    );
+    final testAmountOverride = EnvConfig.hdfcUatAmountOverrideEnabled
+        ? ref.watch(paymentProvider.select((v) => v.testAmountOverride))
+        : null;
     final scheme = ref.watch(paymentProvider.select((v) => v.selectedScheme))!;
+    num displayedAmount(InstallmentType type, num schemeAmount) =>
+        selected == type && testAmountOverride != null
+        ? testAmountOverride
+        : schemeAmount;
 
     return _FlowScaffold(
       title: 'Select Installment',
@@ -659,7 +678,12 @@ class _InstallmentStep extends ConsumerWidget {
             icon: Icons.calendar_month_outlined,
             title: 'Current Month Installment',
             subtitle: 'Pay your current installment',
-            amount: AppFormatters.currencyDecimal(scheme.nextDueAmount),
+            amount: AppFormatters.currencyDecimal(
+              displayedAmount(
+                InstallmentType.currentMonth,
+                scheme.monthlyInvestment,
+              ),
+            ),
           ),
           if (scheme.hasPendingDues) ...[
             SizedBox(height: AppSpacing.sm),
@@ -669,7 +693,12 @@ class _InstallmentStep extends ConsumerWidget {
               icon: Icons.calendar_month_outlined,
               title: 'Pending Dues',
               subtitle: 'Clear your pending installments',
-              amount: AppFormatters.currencyDecimal(scheme.pendingAmount),
+              amount: AppFormatters.currencyDecimal(
+                displayedAmount(
+                  InstallmentType.pendingDues,
+                  scheme.pendingAmount,
+                ),
+              ),
               detail: '${scheme.pendingDuesCount} Dues     Total Amount',
             ),
           ],
@@ -680,7 +709,12 @@ class _InstallmentStep extends ConsumerWidget {
             icon: Icons.calendar_month_outlined,
             title: 'Advance Payment',
             subtitle: 'Advance for upcoming installments',
-            amount: AppFormatters.currencyDecimal(scheme.advanceAmount),
+            amount: AppFormatters.currencyDecimal(
+              displayedAmount(
+                InstallmentType.advancePayment,
+                scheme.advanceAmount,
+              ),
+            ),
             detail: '${DueSchemeModel.advanceMonths} Months     Total Amount',
           ),
           SizedBox(height: AppSpacing.sm),
@@ -1026,66 +1060,83 @@ class _DueStrip extends StatelessWidget {
 }
 
 class _DetailedSchemeCard extends StatelessWidget {
-  const _DetailedSchemeCard({required this.scheme, required this.selected});
+  const _DetailedSchemeCard({
+    required this.scheme,
+    required this.selected,
+    required this.onTap,
+  });
   final DueSchemeModel scheme;
   final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final darkMode = Theme.of(context).brightness == Brightness.dark;
-    final accentColor = darkMode
-        ? AppColors.primaryGoldDark
-        : AppColors.primaryGoldLight;
     final borderColor = darkMode ? AppColors.borderDark : AppColors.borderLight;
     final backgroundColor = darkMode
         ? AppColors.backgroundDark
         : AppColors.backgroundLight;
-
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: selected ? const Color(0xFFC58C27) : borderColor,
+final primaryTextColor = darkMode
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+        final secondaryTextColor = darkMode
+        ? AppColors.textSecondaryDark
+        : AppColors.textSecondaryLight;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? const Color(0xFFC58C27) : borderColor,
+          ),
+          boxShadow: const [BoxShadow(color: Color(0x15000000), blurRadius: 5)],
         ),
-        boxShadow: const [BoxShadow(color: Color(0x15000000), blurRadius: 5)],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Radio<bool>(value: true, groupValue: selected, onChanged: (_) {}),
-          const _GoldThumbnail(),
-          SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        scheme.schemeName,
-                        style: AppTypography.sectionTitleSM(
-                          color: Colors.black,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Radio<bool>(
+              value: true,
+              groupValue: selected,
+              onChanged: (value) {
+                if (value == true) onTap();
+              },
+            ),
+            const _GoldThumbnail(),
+            SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          scheme.schemeName,
+                          style: AppTypography.sectionTitleSM(
+                            color: primaryTextColor,
+                          ),
                         ),
                       ),
-                    ),
-                    _StatusBadge(status: scheme.status),
-                  ],
-                ),
-                Text(
-                  '${scheme.paidInstallments} of ${scheme.totalInstallments} installments paid',
-                  style: AppTypography.bodyXSmall(
-                    color: AppColors.mutedGray,
-                  ).copyWith(fontSize: 10),
-                ),
-                const Divider(),
-                _SchemeMeta(scheme: scheme),
-              ],
+                      _StatusBadge(status: scheme.status),
+                    ],
+                  ),
+                  Text(
+                    '${scheme.paidInstallments} of ${scheme.totalInstallments} installments paid',
+                    style: AppTypography.bodyXSmall(
+                      color: secondaryTextColor,
+                    ).copyWith(fontSize: 10),
+                  ),
+                  const Divider(),
+                  _SchemeMeta(scheme: scheme),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1224,7 +1275,7 @@ class _Meta extends StatelessWidget {
   final String value;
   @override
   Widget build(BuildContext context) {
-    final darkMode = Theme.of(context).brightness == Brightness.dark;
+      final darkMode = Theme.of(context).brightness == Brightness.dark;
     final secondaryTextColor = darkMode
         ? AppColors.textSecondaryDark
         : AppColors.textSecondaryLight;
@@ -1379,7 +1430,7 @@ class _PaymentSummary extends StatelessWidget {
     final borderColor = darkMode ? AppColors.borderDark : AppColors.borderLight;
 
     final installmentAmount = switch (type) {
-      InstallmentType.currentMonth => scheme.nextDueAmount,
+      InstallmentType.currentMonth => scheme.monthlyInvestment,
       InstallmentType.pendingDues => scheme.pendingAmount,
       InstallmentType.advancePayment => scheme.advanceAmount,
     };
@@ -1657,6 +1708,11 @@ class _TransactionCard extends StatelessWidget {
         : AppColors.textSecondaryLight;
     final payment = state.verifyResult?.payment;
     final txnId = payment?.transactionId ?? state.transactionId ?? '—';
+    final orderId =
+        payment?.effectiveOrderId ??
+        state.initializeResult?.hdfcOrderId ??
+        state.initializeResult?.orderId ??
+        state.verifyResult?.orderId;
     final method = payment?.paymentMethod ?? state.method.apiLabel;
     final paidAt = payment?.paidAtDateTime;
     final amount = payment?.amountPaid ?? state.selectedAmount;
@@ -1715,6 +1771,8 @@ class _TransactionCard extends StatelessWidget {
             ],
           ),
           const Divider(),
+          if (orderId != null && orderId.isNotEmpty)
+            _TransactionRow('Order ID', orderId),
           _TransactionRow('Transaction ID', txnId),
           _TransactionRow('Payment Method', method),
           _TransactionRow(
@@ -1733,7 +1791,7 @@ class _TransactionRow extends StatelessWidget {
   final String value;
   @override
   Widget build(BuildContext context) {
-      final darkMode = Theme.of(context).brightness == Brightness.dark;
+    final darkMode = Theme.of(context).brightness == Brightness.dark;
     final primaryTextColor = darkMode
         ? AppColors.textPrimaryDark
         : AppColors.textPrimaryLight;
@@ -1741,25 +1799,25 @@ class _TransactionRow extends StatelessWidget {
         ? AppColors.textSecondaryDark
         : AppColors.textSecondaryLight;
     return Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: AppTypography.bodyXSmall(
-            color:  secondaryTextColor,
-          ).copyWith(fontSize: 10),
-        ),
-        Text(
-          value,
-          style: AppTypography.bodyXSmall(
-            color: primaryTextColor,
-          ).copyWith(fontSize: 10, fontWeight: FontWeight.w600),
-        ),
-      ],
-    ),
-  );
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: AppTypography.bodyXSmall(
+              color: secondaryTextColor,
+            ).copyWith(fontSize: 10),
+          ),
+          Text(
+            value,
+            style: AppTypography.bodyXSmall(
+              color: primaryTextColor,
+            ).copyWith(fontSize: 10, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
   }
 }
 

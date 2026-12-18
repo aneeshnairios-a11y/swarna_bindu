@@ -87,6 +87,16 @@ class DashboardState {
     return null;
   }
 
+  PortfolioScheme? get firstPayableScheme {
+    for (final s in mySchemes) {
+      if (s.status.toUpperCase() == 'ACTIVE' ||
+          s.status.toUpperCase() == 'OVERDUE') {
+        return s;
+      }
+    }
+    return null;
+  }
+
   /// Absolute URL for the relative `profilePicture` path (host of the API).
   String? get profilePictureUrl {
     final p = profilePicturePath;

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:swarna_bindu/core/network/api_endpoints.dart';
 
 import '../../data/models/payment_dues_model.dart';
 import '../../data/models/payment_initialize_model.dart';
@@ -42,12 +43,18 @@ class PaymentReceipt {
     required this.amount,
     required this.transactionId,
     required this.method,
+    this.orderId,
+    this.hdfcOrderId,
   });
 
   final String enrollmentId;
   final double amount;
   final String transactionId;
   final PaymentMethod method;
+  final String? orderId;
+  final String? hdfcOrderId;
+
+  String? get effectiveOrderId => hdfcOrderId ?? orderId;
 }
 
 class PaymentState {
@@ -105,11 +112,14 @@ class PaymentState {
 
   /// The amount to charge for the currently-selected installment type.
   num get selectedAmount {
-    if (testAmountOverride != null) return testAmountOverride!;
+    if (EnvConfig.hdfcUatAmountOverrideEnabled &&
+        testAmountOverride != null) {
+      return testAmountOverride!;
+    }
     final scheme = selectedScheme;
     if (scheme == null) return 0;
     return switch (installmentType) {
-      InstallmentType.currentMonth => scheme.nextDueAmount,
+      InstallmentType.currentMonth => scheme.monthlyInvestment,
       InstallmentType.pendingDues => scheme.pendingAmount,
       InstallmentType.advancePayment => scheme.advanceAmount,
     };
@@ -169,7 +179,16 @@ class PaymentNotifier extends Notifier<PaymentState> {
     state = state.copyWith(installmentType: type);
   }
 
+  void selectScheme(String userSchemeId) {
+    state = state.copyWith(userSchemeId: userSchemeId);
+  }
+
   void selectTestAmount(num amount) {
+    if (!EnvConfig.hdfcUatAmountOverrideEnabled) {
+      throw StateError(
+        'Test payment amounts are available only in the HDFC UAT build.',
+      );
+    }
     if (amount <= 0) {
       throw ArgumentError.value(amount, 'amount', 'Must be greater than zero.');
     }
@@ -290,6 +309,7 @@ class PaymentNotifier extends Notifier<PaymentState> {
   void reset() => state = const PaymentState();
 }
 
-final paymentProvider = NotifierProvider.autoDispose<PaymentNotifier, PaymentState>(
+final paymentProvider =
+NotifierProvider.autoDispose<PaymentNotifier, PaymentState>(
   PaymentNotifier.new,
 );
